@@ -83,6 +83,17 @@ namespace UkkazuMonsterAR
                         m.hp = hp;
                         if (maxHp > 0f) m.maxHp = maxHp;
                         m.lastNetSeen = Time.time;
+                        // Status aggro dari host (field opsional;
+                        // pesan lama tanpa field ini tetap diterima).
+                        if (parts.Length >= 11)
+                        {
+                            bool wasAggro = m.aggro;
+                            m.aggro = parts[8] == "1";
+                            m.aggroToPartner = parts[9] == "1";
+                            m.searching = parts[10] == "1";
+                            if (m.aggro && !wasAggro)
+                                OnMonsterAggro(m, !m.aggroToPartner);
+                        }
                     }
                     break;
 
@@ -107,6 +118,8 @@ namespace UkkazuMonsterAR
                         if (monsters.TryGetValue(hitId, out var m) && m.hp > 0f)
                         {
                             bool head = parts[3] == "1";
+                            // Ditembak kawan = ketemu: aggro ke kawan.
+                            m.BecomeAggro(this, true, partnerPos);
                             m.hp -= dmg * (head ? 2f : 1f);
                             m.Flash();
                             if (m.hp <= 0f) KillMonster(m, head);
@@ -181,6 +194,9 @@ namespace UkkazuMonsterAR
                                 Mathf.Clamp(pz, -8f, 8f));
                             partnerPosKnown = true;
                         }
+                        if (parts.Length >= 6 &&
+                            TryF(parts[5], out float partnerYaw))
+                            partnerYawDeg = partnerYaw;
                         // Cadangan bila pesan DOWN/REVIVE hilang di UDP.
                         bool partnerIsDown = parts[2] == "1";
                         if (partnerIsDown && !partnerDowned && Playing)

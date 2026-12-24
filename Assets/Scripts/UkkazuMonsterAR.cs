@@ -30,13 +30,23 @@ namespace UkkazuMonsterAR
         public float height = 1.6f;        // tinggi visual (bidik & popup)
         float attackTimer, zigSeed, baseY;
         float windupTimer; bool winding; // aba-aba sebelum damage masuk
-        // Kejar/sembunyi: mengejar posisi pemain terbaru; bila pemain
-        // menjauh + keluar bidang pandang beberapa detik, monster
-        // kehilangan jejak dan mencari di posisi terakhir terlihat.
-        public bool searching;
+        // Cari monster: monster bersembunyi/patroli pelan di wilayahnya
+        // dan TIDAK datang sendiri. Pemain yang berkeliling mencari;
+        // monster baru aggro (menyerang) bila pemain masuk radius
+        // deteksi, menembaknya, atau memandangnya cukup lama. Saat
+        // aggro pun monster menjaga jarak aman, tidak menempel kamera.
+        public bool searching;      // pernah aggro lalu kehilangan jejak
+        public bool aggro;
+        public bool aggroToPartner; // co-op host: targetnya kawan client
         public float unseenTimer, searchTimer;
         public Vector3 lastSeenPos;
+        public Vector3 patrolCenter, patrolTarget;
+        float patrolTimer, lookTimer;
         bool lostAnnounced;
+        public float KeepDistance => type == MonsterType.Boss ? 3.5f
+            : type == MonsterType.Brute ? 2.8f
+            : type == MonsterType.Runner ? 2.2f : 2.6f;
+        public float DetectRadius => type == MonsterType.Boss ? 5f : 4.5f;
         Transform hpBar, hpBarBg;
         Renderer[] renderers;
         Color[] baseColors;
@@ -48,8 +58,13 @@ namespace UkkazuMonsterAR
             if (t == MonsterType.Brute) { maxHp = 90; speed = 0.45f; damage = 18; scoreValue = 150; }
             else if (t == MonsterType.Runner) { maxHp = 30; speed = 1.35f; damage = 8; scoreValue = 100; }
             else if (t == MonsterType.Boss)
-            { maxHp = 450; speed = 0.35f; damage = 25; scoreValue = 1000; attackRange = 1.9f; }
+            { maxHp = 450; speed = 0.35f; damage = 25; scoreValue = 1000; }
             else { maxHp = 50; speed = 0.8f; damage = 12; scoreValue = 125; }
+            // Serangan jarak jauh/lompatan dari jarak aman, bukan gigitan
+            // menempel: jangkauan serang sedikit di luar jarak jaga.
+            attackRange = KeepDistance + 0.6f;
+            patrolCenter = transform.position;
+            patrolTarget = transform.position;
             maxHp *= hpScale; hp = maxHp; speed *= speedScale;
             baseY = transform.position.y;
             renderers = GetComponentsInChildren<Renderer>();
@@ -98,88 +113,225 @@ namespace UkkazuMonsterAR
             {
                 transform.position = Vector3.Lerp(transform.position, netTarget, 8f * Time.deltaTime);
                 FaceTowards(playerPos);
-                if (!game.InSafeZone(playerPos)) TryAttack(game, playerPos);
+                // Replica hanya menyerang client bila host bilang monster
+                // ini aggro ke kawan (aggroToPartner dari sudut host).
+                if (aggro && aggroToPartner && !game.InSafeZone(playerPos))
+                    TryAttack(game, playerPos);
                 return;
             }
 
-            // Target kejar: pemain terdekat (host/kawan di co-op).
-            Vector3 chasePos = game.ChaseTargetFor(transform.position);
+            // Kandidat pemain terdekat (host/kawan di co-op).
+            Vector3 nearestPos = game.ChaseTargetFor(transform.position);
+            bool nearestIsPartner = !game.IsLocalChaseTarget(nearestPos);
+            float nearestDist = FlatDist(transform.position, nearestPos);
+
+            if (!aggro)
+            {
+                // Belum ketemu: patroli pelan di wilayah sendiri, tidak
+                // mendekati pemain. Aggro bila pemain masuk radius
+                // deteksi atau memandang monster cukup lama.
+                bool looking = game.PlayerLookingAt(this, nearestPos,
+                    nearestIsPartner);
+                lookTimer = looking && nearestDist < 9f
+                    ? lookTimer + Time.deltaTime : 0f;
+                if (nearestDist <= DetectRadius || lookTimer > 0.8f)
+                {
+                    BecomeAggro(game, nearestIsPartner, nearestPos);
+                }
+                else
+                {
+                    Patrol(game);
+                    return;
+                }
+            }
+
+            // Aggro: target pemain yang menemukannya (bisa berpindah ke
+            // pemain lain yang jauh lebih dekat, supaya adil di co-op).
+            Vector3 chasePos = game.AggroTargetFor(this);
+            bool targetIsPartner = !game.IsLocalChaseTarget(chasePos);
             float dist = FlatDist(transform.position, chasePos);
+            if (nearestDist < dist - 1.5f)
+            {
+                aggroToPartner = nearestIsPartner;
+                chasePos = nearestPos;
+                targetIsPartner = nearestIsPartner;
+                dist = nearestDist;
+            }
             bool seen = game.MonsterSeesPlayer(this, chasePos);
             if (seen)
             {
                 unseenTimer = 0f;
                 lastSeenPos = chasePos;
-                if (searching)
+            }
+            else unseenTimer += Time.deltaTime;
+
+            // Pemain menjauh jauh / memutus pandangan lama: monster
+            // kehilangan jejak, kembali bersembunyi-patrol di sekitar
+            // posisi terakhir; pemain harus mencarinya lagi.
+            if (dist > 8f || (unseenTimer > 4f && dist > 5f))
+            {
+                aggro = false;
+                searching = true; searchTimer = 0f;
+                winding = false;
+                patrolCenter = transform.position;
+                patrolTarget = transform.position;
+                if (!lostAnnounced)
                 {
-                    searching = false; lostAnnounced = false;
-                    game.OnMonsterFoundPlayer(this);
+                    lostAnnounced = true;
+                    game.OnMonsterLostPlayer(this);
+                }
+                Patrol(game);
+                return;
+            }
+
+            if (winding && dist > attackRange + 0.9f)
+                winding = false; // pemain menjauh: aba-aba batal
+
+            // Jaga jarak aman ke SEMUA pemain: terlalu dekat = mundur
+            // (kite), terlalu jauh = mendekat terbatas, di tengah =
+            // mengitari pelan sambil menyerang dari jarak aman.
+            float keep = KeepDistance;
+            Vector3 moveDir = Vector3.zero;
+            float moveSpeed = 0f;
+            if (nearestDist < keep - 0.2f)
+            {
+                moveDir = transform.position - nearestPos;
+                moveDir.y = 0f;
+                if (moveDir.sqrMagnitude < 0.01f)
+                    moveDir = new Vector3(1f, 0f, 0f);
+                moveDir.Normalize();
+                // Mentok tepi area: menyamping, jangan menembus pemain.
+                Vector3 probe = transform.position + moveDir * 1.2f;
+                if (probe.x * probe.x + probe.z * probe.z > 121f)
+                    moveDir = new Vector3(-moveDir.z, 0f, moveDir.x);
+                moveSpeed = Mathf.Max(speed, 0.85f);
+            }
+            else if (dist > keep + 0.35f)
+            {
+                moveDir = chasePos - transform.position;
+                moveDir.y = 0f; moveDir.Normalize();
+                if (type == MonsterType.Runner)
+                {
+                    Vector3 side = new Vector3(-moveDir.z, 0, moveDir.x);
+                    moveDir = (moveDir + side *
+                        Mathf.Sin(Time.time * 3f + zigSeed) * 0.7f).normalized;
+                }
+                if (type == MonsterType.Flyer)
+                {
+                    Vector3 side = new Vector3(-moveDir.z, 0, moveDir.x);
+                    moveDir = (moveDir + side * 0.55f).normalized;
+                }
+                moveSpeed = speed * game.ChaseSpeedMul(this, dist);
+            }
+            else
+            {
+                // Di jarak aman: mengitari pelan, tetap menghadap pemain.
+                Vector3 to = chasePos - transform.position; to.y = 0f;
+                if (to.sqrMagnitude > 0.01f)
+                {
+                    to.Normalize();
+                    moveDir = new Vector3(-to.z, 0f, to.x) *
+                        (type == MonsterType.Flyer ? 1f : 0.45f);
+                    moveSpeed = speed * 0.55f;
                 }
             }
-            else if (!searching)
+            if (game.PlayerInSafeZoneNow) moveSpeed *= 0.35f;
+            if (moveSpeed > 0f && moveDir.sqrMagnitude > 0.01f)
             {
-                unseenTimer += Time.deltaTime;
-                // Sembunyi: menjauh + di luar bidang pandang >3 detik.
-                if (unseenTimer > 3f && dist > 3.2f)
+                Vector3 next = transform.position +
+                    moveDir.normalized * moveSpeed * Time.deltaTime;
+                float r = Mathf.Sqrt(next.x * next.x + next.z * next.z);
+                if (r > 11f) { next.x *= 11f / r; next.z *= 11f / r; }
+                next.y = baseY + (type == MonsterType.Flyer ||
+                    type == MonsterType.Boss
+                    ? Mathf.Sin(Time.time * 2.5f + zigSeed) * 0.25f : 0f);
+                transform.position = next;
+            }
+            FaceTowards(chasePos);
+            if (!game.PlayerInSafeZoneNow &&
+                (targetIsPartner || true))
+                TryAttack(game, chasePos);
+        }
+
+        public void BecomeAggro(Game game, bool toPartner, Vector3 targetPos)
+        {
+            bool wasAggro = aggro;
+            aggro = true;
+            aggroToPartner = toPartner;
+            searching = false;
+            lostAnnounced = false;
+            unseenTimer = 0f;
+            lookTimer = 0f;
+            lastSeenPos = targetPos;
+            if (!wasAggro && game != null)
+                game.OnMonsterAggro(this, toPartner);
+        }
+
+        // Patroli pelan di wilayah sendiri: jalan ke titik acak dekat
+        // patrolCenter, berhenti sebentar, ulangi. Tidak mendekati
+        // pemain; bila pemain terlalu dekat tanpa aggro (mis. zona
+        // aman), monster menjauh menjaga jarak.
+        void Patrol(Game game)
+        {
+            Vector3 nearestPos = game.ChaseTargetFor(transform.position);
+            float nearestDist = FlatDist(transform.position, nearestPos);
+            Vector3 dir = Vector3.zero;
+            float moveSpeed = 0f;
+            if (nearestDist < KeepDistance)
+            {
+                dir = transform.position - nearestPos; dir.y = 0f;
+                if (dir.sqrMagnitude > 0.01f)
                 {
-                    searching = true; searchTimer = 0f;
-                    if (!lostAnnounced)
-                    {
-                        lostAnnounced = true;
-                        game.OnMonsterLostPlayer(this);
-                    }
+                    dir.Normalize();
+                    moveSpeed = 0.8f;
                 }
             }
             else
             {
-                searchTimer += Time.deltaTime;
-                // Mendekat lagi = ketahuan.
-                if (dist < 2.6f)
+                patrolTimer -= Time.deltaTime;
+                float goalDist = FlatDist(transform.position, patrolTarget);
+                if (goalDist < 0.35f || patrolTimer <= 0f)
                 {
-                    searching = false; lostAnnounced = false;
-                    game.OnMonsterFoundPlayer(this);
+                    float ang = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+                    float rad = UnityEngine.Random.Range(0.6f, 1.8f);
+                    patrolTarget = new Vector3(
+                        patrolCenter.x + Mathf.Cos(ang) * rad,
+                        transform.position.y,
+                        patrolCenter.z + Mathf.Sin(ang) * rad);
+                    patrolTimer = UnityEngine.Random.Range(3f, 6f);
+                }
+                if (goalDist >= 0.35f)
+                {
+                    dir = patrolTarget - transform.position; dir.y = 0f;
+                    if (dir.sqrMagnitude > 0.01f)
+                    {
+                        dir.Normalize();
+                        moveSpeed = Mathf.Min(speed, 0.55f) * 0.55f;
+                    }
                 }
             }
-
-            if (winding && dist > attackRange + 0.7f)
-                winding = false; // pemain menjauh: aba-aba batal
-            Vector3 goal = searching ? lastSeenPos : chasePos;
-            float goalDist = FlatDist(transform.position, goal);
-            float speedMul = searching ? 0.55f : game.ChaseSpeedMul(this, dist);
-            if (game.PlayerInSafeZoneNow) speedMul *= 0.35f;
-            if (goalDist > (searching ? 0.5f : attackRange))
+            if (moveSpeed > 0f)
             {
-                Vector3 dir = goal - transform.position;
-                dir.y = 0f; dir.Normalize();
-                if (type == MonsterType.Runner && !searching)
-                {
-                    Vector3 side = new Vector3(-dir.z, 0, dir.x);
-                    dir = (dir + side * Mathf.Sin(Time.time * 3f + zigSeed) * 0.7f).normalized;
-                }
-                if (type == MonsterType.Flyer && !searching)
-                {
-                    // Senja mengitari pemain sambil mendekat.
-                    Vector3 side = new Vector3(-dir.z, 0, dir.x);
-                    dir = (dir + side * 0.55f).normalized;
-                }
-                Vector3 next = transform.position + dir * speed * speedMul * Time.deltaTime;
-                next.y = baseY + (type == MonsterType.Flyer || type == MonsterType.Boss
+                Vector3 next = transform.position +
+                    dir * moveSpeed * Time.deltaTime;
+                float r = Mathf.Sqrt(next.x * next.x + next.z * next.z);
+                if (r > 11f) { next.x *= 11f / r; next.z *= 11f / r; }
+                next.y = baseY + (type == MonsterType.Flyer ||
+                    type == MonsterType.Boss
                     ? Mathf.Sin(Time.time * 2.5f + zigSeed) * 0.25f : 0f);
                 transform.position = next;
-                FaceTowards(searching ? lastSeenPos + Vector3.up : chasePos);
+                FaceTowards(transform.position + dir);
             }
-            else if (searching)
+            else
             {
-                // Sampai di titik terakhir: berputar mencari.
-                transform.Rotate(0f, 55f * Time.deltaTime, 0f);
-                if (searchTimer > 9f)
-                {
-                    // Menyerah mencari: kembali mengejar (jangan macet).
-                    searching = false; lostAnnounced = false; unseenTimer = 0f;
-                    lastSeenPos = chasePos;
-                }
+                // Diam berjaga: berputar pelan memantau wilayahnya.
+                transform.Rotate(0f, 18f * Time.deltaTime, 0f);
+                Vector3 p = transform.position;
+                p.y = baseY + (type == MonsterType.Flyer ||
+                    type == MonsterType.Boss
+                    ? Mathf.Sin(Time.time * 2.5f + zigSeed) * 0.25f : 0f);
+                transform.position = p;
             }
-            else if (!game.PlayerInSafeZoneNow) TryAttack(game, chasePos);
         }
 
         static float FlatDist(Vector3 a, Vector3 b)
@@ -200,17 +352,19 @@ namespace UkkazuMonsterAR
         {
             float dist = FlatDist(transform.position, playerPos);
             attackTimer -= Time.deltaTime;
-            // Jangan menembus kamera pemain: monster yang terlalu dekat
-            // (pemain melangkah masuk) didorong keluar ke jarak serang,
-            // supaya tetap terlihat, tidak hilang di dalam kamera.
-            if (dist < 1.55f && dist > 0.01f)
+            if (!aggro) return;
+            // Jangan pernah menempel/menembus kamera: pemain yang
+            // melangkah masuk membuat monster didorong keluar ke jarak
+            // aman (gerakan kite di Update menghaluskannya; ini pagar
+            // terakhir supaya monster selalu terlihat utuh).
+            if (dist < KeepDistance && dist > 0.01f && !replica)
             {
                 Vector3 away = transform.position - playerPos;
                 away.y = 0f; away.Normalize();
-                Vector3 pushed = playerPos + away * 1.55f;
+                Vector3 pushed = playerPos + away * KeepDistance;
                 pushed.y = transform.position.y;
                 transform.position = pushed;
-                dist = 1.55f;
+                dist = KeepDistance;
             }
             if (winding)
             {
@@ -222,14 +376,14 @@ namespace UkkazuMonsterAR
                     attackTimer = 1.9f;
                     // Damage hanya bila pemain masih dalam jangkauan:
                     // menjauh saat aba-aba = serangan meleset.
-                    if (dist <= attackRange + 0.7f &&
+                    if (dist <= attackRange + 0.9f &&
                         (replica || game.IsLocalChaseTarget(playerPos)))
                         game.DamagePlayer(damage, null,
                             transform.position, this);
                 }
                 return;
             }
-            if (dist <= attackRange + 0.2f && attackTimer <= 0f)
+            if (dist <= attackRange + 0.2f && dist >= KeepDistance - 0.35f && attackTimer <= 0f)
             {
                 // Aba-aba dulu (boss lebih lama): panah arah + suara +
                 // kedip, pemain sempat berbalik/menjauh sebelum kena.
@@ -452,6 +606,8 @@ namespace UkkazuMonsterAR
         Vector3 playerPos = new Vector3(0f, 1.6f, 0f);
         Vector3 partnerPos = new Vector3(0f, 1.6f, 0f);
         bool partnerPosKnown;
+        public float partnerYawDeg; // arah hadap kawan (dari PHP)
+        float searchCueTimer;
         int stepCount;
         float accelSmooth = 1f, lastStepTime = -9f, recentStepRate;
         bool stepArmed = true;
@@ -821,6 +977,34 @@ namespace UkkazuMonsterAR
             Vector2.Distance(new Vector2(target.x, target.z),
                 new Vector2(playerPos.x, playerPos.z)) < 0.3f;
 
+        // Posisi pemain yang jadi target aggro monster ini.
+        public Vector3 AggroTargetFor(Monster m) =>
+            Mode == GameMode.CoopHost && partnerPosKnown && m.aggroToPartner
+                ? partnerPos : playerPos;
+
+        // Pemain memandang lurus ke monster (untuk aggro karena
+        // ketahuan dilihat, walau masih di luar radius deteksi).
+        public bool PlayerLookingAt(Monster m, Vector3 fromPos,
+            bool fromPartner)
+        {
+            Vector3 to = m.transform.position - fromPos; to.y = 0f;
+            if (to.sqrMagnitude < 0.01f) return true;
+            Vector3 fwd;
+            if (fromPartner)
+            {
+                float rad = partnerYawDeg * Mathf.Deg2Rad;
+                fwd = new Vector3(Mathf.Sin(rad), 0f, Mathf.Cos(rad));
+            }
+            else
+            {
+                if (PlayerCamera == null) return false;
+                fwd = PlayerCamera.transform.forward; fwd.y = 0f;
+                if (fwd.sqrMagnitude < 0.01f) return false;
+                fwd.Normalize();
+            }
+            return Vector3.Angle(fwd, to) < 12f;
+        }
+
         public bool MonsterSeesPlayer(Monster m, Vector3 target)
         {
             // Terlihat bila dekat, atau pemain menghadap monster
@@ -842,9 +1026,12 @@ namespace UkkazuMonsterAR
         {
             // Pemain berlari menjauh (langkah cepat berurutan): monster
             // lebih agresif, tapi dibatasi supaya tetap bisa lolos.
+            // Hanya saat aggro: pemain berlari menjauh membuat monster
+            // sedikit lebih cepat, tapi tidak ada boost jarak jauh —
+            // monster yang tertinggal jauh kehilangan jejak dan
+            // kembali bersembunyi, bukan datang mengejar dari jauh.
             float mul = 1f;
-            if (recentStepRate > 1.6f && dist > 3f) mul = 1.25f;
-            if (dist > 9f) mul *= 1.3f; // jangan tertinggal jauh
+            if (recentStepRate > 1.6f && dist > 3f) mul = 1.2f;
             return mul;
         }
 
@@ -878,16 +1065,28 @@ namespace UkkazuMonsterAR
         public void OnMonsterLostPlayer(Monster m)
         {
             ShowMessage(MonsterName(m.type) +
-                " kehilangan jejakmu — sembunyi berhasil!", 2.5f);
-            ShowKillFeed(MonsterName(m.type) + " mencari...");
+                " kehilangan jejakmu — dia bersembunyi lagi, cari dia!",
+                2.5f);
+            ShowKillFeed(MonsterName(m.type) + " bersembunyi lagi");
             Play(powerClip);
         }
 
-        public void OnMonsterFoundPlayer(Monster m)
+        // Monster ketemu pemain: tanda jelas mata menyala (kedip
+        // merah), geraman, dan pesan — baru sesudah ini dia menyerang.
+        public void OnMonsterAggro(Monster m, bool toPartner)
         {
-            ShowMessage(MonsterName(m.type) + " menemukanmu lagi!", 1.8f);
+            m.Flash();
             Play(hurtClip);
+            if (vibrateOn) Handheld.Vibrate();
+            ShowMessage(toPartner
+                ? MonsterName(m.type) + " ketemu kawanmu!"
+                : "Ketemu " + MonsterName(m.type) +
+                  "! Dia menyerang — jaga jarak!", 2.2f);
+            ShowKillFeed("Ketemu " + MonsterName(m.type) + "!");
         }
+
+        public void OnMonsterFoundPlayer(Monster m) =>
+            OnMonsterAggro(m, false);
 
         void SpawnSafeZone()
         {
@@ -1918,18 +2117,20 @@ namespace UkkazuMonsterAR
         void ShowTutorialPage()
         {
             tutorialText.text = tutorialPage == 0
-                ? "CARA MAIN\n\n1. Putar badanmu mencari monster\n" +
-                  "(lihat kompas di atas).\n" +
-                  "2. Arahkan lingkaran bidik ke monster.\n" +
-                  "3. Tekan TEMBAK besar. RELOAD bila peluru habis,\n" +
-                  "ketuk slot kiri untuk ganti senjata.\n" +
-                  "4. Melangkah maju mendekati monster;\n" +
-                  "berbalik lalu melangkah untuk menjauh + sembunyi.\n" +
-                  "Monster yang kehilangan jejak akan mencari-cari!"
+                ? "CARA MAIN\n\nMonster bersembunyi, KAMU yang mencari!\n" +
+                  "1. Kelilingi ruangan pelan-pelan: putar badan +\n" +
+                  "melangkah, ikuti kompas dan bunyi petunjuk\n" +
+                  "(makin cepat = makin dekat).\n" +
+                  "2. Ketemu monster = dia baru menyerang.\n" +
+                  "Bidik lingkaran ke dia, tekan TEMBAK besar.\n" +
+                  "3. Monster menjaga jarak, tidak menempel —\n" +
+                  "jangan dekati terus, tembak dari jarak aman.\n" +
+                  "RELOAD bila peluru habis, slot kiri ganti senjata."
                 : "KEAMANAN DULU YA\n\n" +
                   "Main di ruangan lapang, jauh dari tangga\n" +
-                  "dan barang pecah. Jangan berlari membelakangi\n" +
-                  "ruangan — berbalik dulu, lihat jalanmu.\n" +
+                  "dan barang pecah. Berkeliling mencari monster\n" +
+                  "pelan-pelan saja, JANGAN berlari. Berbalik dulu\n" +
+                  "dan lihat jalanmu sebelum melangkah.\n" +
                   "Berhenti bila pusing. Anak-anak didampingi.\n" +
                   "PVP: dinding asli BELUM melindungi — tahan tombol\n" +
                   "LINDUNG untuk berlindung virtual (stamina terbatas).\n" +
@@ -2297,8 +2498,8 @@ namespace UkkazuMonsterAR
             toSpawn = wave % 5 == 0 ? 6 : 4 + wave * 2;
             spawnTimer = 0.5f;
             if (wave % 5 == 0)
-                ShowMessage("Wave " + wave + " — BOSS BARA si Naga Langit datang!", 3.5f);
-            else if (wave > 1) ShowMessage("Wave " + wave + "!", 2.5f);
+                ShowMessage("Wave " + wave + " — BOSS BARA bersembunyi jauh... cari dia!", 3.5f);
+            else if (wave > 1) ShowMessage("Wave " + wave + " — monster bersembunyi, cari mereka!", 2.5f);
             RefreshHud();
         }
 
@@ -2529,26 +2730,31 @@ namespace UkkazuMonsterAR
 
         void SpawnFromWave()
         {
-            // Spawn di depan-samping arah pandang pemain (maks ±70
-            // derajat), TIDAK di belakang: monster yang tidak pernah
-            // terlihat tapi menyerang dari belakang membuat pemain
-            // mati tanpa tahu sebabnya.
+            // Monster bersembunyi/patroli di titik sekitar area —
+            // depan, samping, atau belakang pemain — dan TIDAK datang
+            // sendiri. Pemain yang berkeliling mencarinya mengikuti
+            // kompas + bunyi petunjuk. Radius spawn lebih jauh dari
+            // radius deteksi supaya tidak langsung aggro saat muncul.
             float camYaw = PlayerCamera != null
                 ? PlayerCamera.transform.eulerAngles.y * Mathf.Deg2Rad
                 : 0f;
-            float offset = UnityEngine.Random.Range(-70f, 70f) *
+            float offset = UnityEngine.Random.Range(-170f, 170f) *
                 Mathf.Deg2Rad;
-            // Konvensi posisi: x=sin, z=cos untuk yaw kamera.
             float angle = camYaw + offset;
-            float radius = UnityEngine.Random.Range(5.5f, 8f);
             bool bossWave = wave % 5 == 0 && !bossSpawned;
             var type = bossWave ? MonsterType.Boss
                 : (MonsterType)UnityEngine.Random.Range(0, 3);
             if (bossWave) bossSpawned = true;
+            // Boss bersembunyi lebih jauh, petunjuknya lebih samar.
+            float radius = type == MonsterType.Boss
+                ? UnityEngine.Random.Range(9.5f, 12f)
+                : UnityEngine.Random.Range(7f, 10f);
             float y = type == MonsterType.Flyer ? 0.9f
                 : type == MonsterType.Boss ? 0.6f : 0f;
             var pos = new Vector3(playerPos.x + Mathf.Sin(angle) * radius, y,
                 playerPos.z + Mathf.Cos(angle) * radius);
+            float r = Mathf.Sqrt(pos.x * pos.x + pos.z * pos.z);
+            if (r > 11f) { pos.x *= 11f / r; pos.z *= 11f / r; }
             SpawnMonster(type, pos);
         }
 
@@ -2949,12 +3155,10 @@ namespace UkkazuMonsterAR
             Vector3? hitPoint = null)
         {
             if (m == null) return;
-            // Menembak = ketahuan: monster berhenti mencari, mengejar lagi.
-            if (m.searching)
-            {
-                m.searching = false; m.unseenTimer = 0f;
-                m.lastSeenPos = playerPos;
-            }
+            // Menembak monster yang bersembunyi = ketemu: dia aggro
+            // ke penembak dan mulai menyerang dari jarak aman.
+            if (!m.replica) m.BecomeAggro(this, false, playerPos);
+            else { m.aggro = true; m.searching = false; }
             Play(hitClip);
             m.Flash();
             ShowHitmarker(false);
@@ -3208,7 +3412,8 @@ namespace UkkazuMonsterAR
         // ================= UPDATE =================
         // Kompas U/T/S/B + penanda beda bentuk; crosshair memerah dan
         // menyusut 56->44 saat membidik monster/lawan.
-        void PlaceCompassMark(Image mark, float relDeg, bool show)
+        void PlaceCompassMark(Image mark, float relDeg, bool show,
+            float alphaMul = 1f)
         {
             if (mark == null) return;
             mark.gameObject.SetActive(show);
@@ -3217,7 +3422,7 @@ namespace UkkazuMonsterAR
             var rt = mark.GetComponent<RectTransform>();
             rt.anchoredPosition = new Vector2(x, 10f);
             var c = mark.color;
-            c.a = Mathf.Abs(relDeg) > 90f ? 0.35f : 1f;
+            c.a = (Mathf.Abs(relDeg) > 90f ? 0.35f : 1f) * alphaMul;
             mark.color = c;
         }
 
@@ -3266,12 +3471,18 @@ namespace UkkazuMonsterAR
                 return Mathf.DeltaAngle(yawDeg,
                     Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg);
             }
+            // Penanda monster yang belum ketemu tampil samar
+            // berkedip (petunjuk arah saja); sesudah ketemu jelas.
+            float hiddenAlpha = 0.35f + 0.3f *
+                (0.5f + 0.5f * Mathf.Sin(Time.time * 4f));
             PlaceCompassMark(compassMonsterMark,
                 nearest != null ? BearingOf(nearest.transform.position) : 0f,
-                Playing && !IsVersus && nearest != null);
+                Playing && !IsVersus && nearest != null,
+                nearest != null && nearest.aggro ? 1f : hiddenAlpha);
             PlaceCompassMark(compassBossMark,
                 boss != null ? BearingOf(boss.transform.position) : 0f,
-                Playing && !IsVersus && boss != null);
+                Playing && !IsVersus && boss != null,
+                boss != null && boss.aggro ? 1f : hiddenAlpha * 0.8f);
             PlaceCompassMark(compassOpponentMark,
                 opponentAvatar != null
                     ? BearingOf(opponentAvatar.transform.position) : 0f,
@@ -3337,21 +3548,30 @@ namespace UkkazuMonsterAR
             }
             string steps = stepDetectOn ? "   Langkah " + stepCount : "";
             if (PlayerInSafeZoneNow)
-                stateText.text = "ZONA AMAN — monster melambat" + steps;
+                stateText.text = "ZONA AMAN — istirahat" + steps;
             else if (nearest == null)
                 stateText.text = waveBreak ? "Jeda — istirahat" + steps
-                    : "Aman... monster berikutnya datang" + steps;
-            else if (nearest.searching)
-                stateText.text = MonsterName(nearest.type) +
-                    " kehilangan jejakmu" + steps;
-            else if (best < 2.4f)
+                    : "Mencari monster berikutnya..." + steps;
+            else if (!nearest.aggro)
+            {
+                // Petunjuk hangat/dingin: makin dekat makin panas.
+                string warmth = best <= nearest.DetectRadius + 0.7f
+                    ? "PANAS! Dia dekat sekali"
+                    : best < 7f ? "hangat... makin dekat"
+                    : best < 9.5f ? "dingin, kelilingi ruangan"
+                    : "dingin sekali, coba arah lain";
+                stateText.text = "Mencari monster... " + warmth + steps;
+            }
+            else if (best < nearest.KeepDistance + 0.4f)
                 stateText.text = "AWAS! " + MonsterName(nearest.type) +
-                    " mendekat " + best.ToString("0.0") + "m" + steps;
+                    " menyerang dari " + best.ToString("0.0") +
+                    "m — jaga jarak!" + steps;
             else
-                stateText.text = MonsterName(nearest.type) +
-                    " mengejar " + best.ToString("0.0") + "m" + steps;
-            stateText.color = nearest != null && !nearest.searching &&
-                best < 2.4f && !PlayerInSafeZoneNow
+                stateText.text = "Ketemu " + MonsterName(nearest.type) +
+                    "! " + best.ToString("0.0") + "m" + steps;
+            stateText.color = nearest != null && nearest.aggro &&
+                best < nearest.KeepDistance + 0.4f &&
+                !PlayerInSafeZoneNow
                 ? new Color(1f, 0.45f, 0.35f) : Color.white;
         }
 
@@ -3370,6 +3590,22 @@ namespace UkkazuMonsterAR
                 if (d < best) { best = d; nearest = m; }
             }
             if (nearest == null) { unseenWarnTimer = 0f; return; }
+            // Bunyi petunjuk pencarian: monster belum ketemu memberi
+            // bunyi berkala, makin dekat makin sering (boss lebih
+            // samar/jarang). Ini yang memandu pemain berkeliling.
+            if (!nearest.aggro)
+            {
+                searchCueTimer -= Time.deltaTime;
+                if (searchCueTimer <= 0f)
+                {
+                    float interval = Mathf.Clamp(
+                        (best - 4f) * 0.35f, 0.7f, 2.6f);
+                    if (nearest.type == MonsterType.Boss)
+                        interval *= 1.6f;
+                    searchCueTimer = interval;
+                    Play(hitClip);
+                }
+            }
             Vector3 to = nearest.transform.position -
                 PlayerCamera.transform.position;
             float rel = Mathf.DeltaAngle(
@@ -3384,9 +3620,11 @@ namespace UkkazuMonsterAR
                 monsterDirTimer = 1.6f;
                 lastAttacker = nearest;
                 Play(powerClip);
-                ShowMessage(MonsterName(nearest.type) + " di " +
-                    DirectionWord(rel) + "mu — ikuti panah oranye!",
-                    2f);
+                ShowMessage(nearest.aggro
+                    ? MonsterName(nearest.type) + " di " +
+                      DirectionWord(rel) + "mu — ikuti panah oranye!"
+                    : "Suara monster dari " + DirectionWord(rel) +
+                      " — ikuti kompas!", 2f);
             }
         }
 
@@ -3628,7 +3866,10 @@ namespace UkkazuMonsterAR
                         var p = m.transform.position;
                         sb.Append("MON|" + m.id + "|" + (int)m.type + "|" +
                             N(p.x) + "|" + N(p.y) + "|" + N(p.z) + "|" +
-                            N0(m.hp) + "|" + N0(m.maxHp) + "\n");
+                            N0(m.hp) + "|" + N0(m.maxHp) + "|" +
+                            (m.aggro ? "1" : "0") + "|" +
+                            (m.aggroToPartner ? "1" : "0") + "|" +
+                            (m.searching ? "1" : "0") + "\n");
                     }
                     net.Send(sb.ToString());
                 }

@@ -228,3 +228,22 @@ atau satu HP jadi hotspot dan HP lain ikut hotspot itu. Matikan VPN di kedua HP.
   diserang Guntur dari belakang."
 - [ ] Bom power-up hanya mengenai monster dekat ledakan (radius 6 m),
   monster jauh tidak tiba-tiba mati.
+
+### Yang perlu dicek setelah perubahan cari monster (2026-12-24)
+Gameplay berubah: monster TIDAK lagi datang sendiri — mereka bersembunyi/
+patroli pelan di sekitar area, KAMU yang berkeliling mencari.
+- Awal wave: tidak ada monster yang langsung mendekat/menyerang. HUD
+  menampilkan "Mencari monster... dingin/hangat/PANAS", penanda kompas
+  samar berkedip, dan bunyi petunjuk berkala makin sering saat makin dekat.
+- Kelilingi ruangan pelan-pelan (putar badan + melangkah, jangan berlari)
+  mengikuti kompas/bunyi sampai ketemu monster, atau pandang dia beberapa
+  saat dari jauh, atau tembak dia — baru dia aggro: pesan "Ketemu ...!",
+  geraman, lalu dia menyerang.
+- Monster menjaga jarak aman (Kilat ±2,2 m, Senja ±2,6 m, Guntur ±2,8 m,
+  Bara ±3,5 m): dia TIDAK menempel/menembus kamera. Kamu mendekat terus,
+  dia mundur menjaga jarak. Serangannya dari jarak itu dengan aba-aba.
+- Menjauh jauh (>8 m) atau memutus pandangan lama: monster kehilangan
+  jejak, bersembunyi lagi, dan harus dicari lagi.
+- Wave 5: Bara bersembunyi lebih jauh, bunyi petunjuknya lebih jarang.
+- Co-op: monster aggro ke pemain yang menemukannya; di HP kawan tampil
+  pesan ketemu yang sesuai, dan monster menjaga jarak ke kedua pemain.

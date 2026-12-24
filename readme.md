@@ -1,12 +1,12 @@
 # Ukkazu MonstAR
 
-Game mobile AR tembak monster buatan **Ukkazu Studio**. Monster muncul di dunia nyata lewat kamera HP — arahkan HP, bidik, dan tembak sebelum mereka sampai ke kamu.
+Game mobile AR tembak monster buatan **Ukkazu Studio**. Monster bersembunyi di dunia nyata lewat kamera HP — kelilingi ruangan mencarinya mengikuti kompas dan bunyi petunjuk, bidik, dan tembak. Dia baru menyerang kalau sudah ketemu kamu, dan selalu menjaga jarak aman.
 
 > Status: prototipe dalam pengembangan, belum dirilis. Belum ada tanggal rilis yang dijanjikan.
 
 ## Fitur
 
-- **Single player wave** — monster datang bergelombang, makin lama makin sulit. Skor tertinggi tersimpan di HP.
+- **Single player wave** — monster bersembunyi bergelombang, makin lama makin sulit dicari dan dikalahkan. Skor tertinggi tersimpan di HP.
 - **Multiplayer lokal 2 HP** (Wi-Fi/hotspot yang sama, tanpa server online):
   - **Co-op** — lawan wave bersama, skor tim, bisa menghidupkan kawan yang tumbang.
   - **Versus** — saling tembak, menang 3 ronde. Tahan tombol **LINDUNG** untuk berlindung di balik penghalang virtual (stamina 3 detik, tidak bisa menembak selagi berlindung). Dinding asli belum melindungi — itu butuh ARCore occlusion fase berikutnya.
@@ -14,7 +14,7 @@ Game mobile AR tembak monster buatan **Ukkazu Studio**. Monster muncul di dunia 
 - **Power-up** — medkit, amunisi + damage x2, dan bom. Tembak untuk mengambilnya.
 - **Headshot combo** — tembakan kepala memberi skor bonus beruntun.
 - **Kamera + gyro** — latar kamera HP asli, arah pandang mengikuti gerakan HP. Tanpa gyro, seret layar untuk melihat sekeliling.
-- **Kejar-kejaran + sembunyi** — monster aktif mengejar posisimu (Kilat zig-zag, Senja mengitari). Melangkah fisik terdeteksi accelerometer: maju mendekati monster, berbalik + melangkah untuk menjauh. Menjauh sampai keluar bidang pandang membuat monster kehilangan jejak dan mencari-cari; menembak membuatnya menemukanmu lagi. Lingkaran zona aman sesudah wave membuat monster melambat dan tidak menyerang sesaat.
+- **Cari monster + jaga jarak** — monster tidak datang sendiri: mereka bersembunyi/patroli pelan di sekitar area dan kamu yang berkeliling mencari (putar badan + melangkah fisik terdeteksi accelerometer, ikuti kompas samar berkedip, bunyi petunjuk makin sering saat dekat, dan petunjuk dingin/hangat/PANAS). Monster baru menyerang kalau ketemu kamu (masuk radius deteksi, ditembak, atau dipandang cukup lama), dan selalu menjaga jarak aman ±2,2–3,5 m — tidak menempel kamera; kamu mendekat, dia mundur. Menjauh jauh/memutus pandangan membuatnya kehilangan jejak dan bersembunyi lagi. Lingkaran zona aman sesudah wave untuk istirahat.
 - **Pengaturan tersimpan** — sensitivitas gyro/seret, ukuran tombol, mode kidal, getar/suara, deteksi langkah.
 - **Tutorial + kartu keamanan** sekali tampil, dan **jeda antar-wave** untuk istirahat menurunkan HP.
 
@@ -25,7 +25,7 @@ Game mobile AR tembak monster buatan **Ukkazu Studio**. Monster muncul di dunia 
 | **Guntur** si Raksasa Salju (Yeti) | Brute | Lambat, HP tebal |
 | **Kilat** si Capit Cepat (Crab) | Runner | Cepat, bergerak zig-zag |
 | **Senja** si Sayap Malam (Bat) | Flyer | Terbang, sulit dibidik |
-| **Bara** si Naga Langit (Dragon) | Boss | Muncul tiap wave kelipatan 5, bawa pengawal |
+| **Bara** si Naga Langit (Dragon) | Boss | Bersembunyi lebih jauh tiap wave kelipatan 5, bawa pengawal |
 
 Model monster dari pack [Quaternius](https://quaternius.com) berlisensi **CC0** (bebas dipakai, termasuk komersial). Rincian sumber dan bukti lisensi ada di [`LICENSE-ASET.md`](LICENSE-ASET.md).
 
