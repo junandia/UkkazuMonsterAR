@@ -9,7 +9,7 @@ Game mobile AR tembak monster buatan **Ukkazu Studio**. Monster muncul di dunia 
 - **Single player wave** — monster datang bergelombang, makin lama makin sulit. Skor tertinggi tersimpan di HP.
 - **Multiplayer lokal 2 HP** (Wi-Fi/hotspot yang sama, tanpa server online):
   - **Co-op** — lawan wave bersama, skor tim, bisa menghidupkan kawan yang tumbang.
-  - **Versus** — saling tembak, menang 3 ronde.
+  - **Versus** — saling tembak, menang 3 ronde. Tahan tombol **LINDUNG** untuk berlindung di balik penghalang virtual (stamina 3 detik, tidak bisa menembak selagi berlindung). Dinding asli belum melindungi — itu butuh ARCore occlusion fase berikutnya.
 - **2 senjata** — pistol dan shotgun, lengkap dengan amunisi dan reload.
 - **Power-up** — medkit, amunisi + damage x2, dan bom. Tembak untuk mengambilnya.
 - **Headshot combo** — tembakan kepala memberi skor bonus beruntun.

@@ -350,6 +350,12 @@ namespace UkkazuMonsterAR
         readonly List<PowerUp> powerUps = new List<PowerUp>();
         GameObject opponentAvatar;
         float opponentHp = 100f, opponentYawDelta;
+        // Berlindung PVP: dinding asli BELUM melindungi (belum ada
+        // ARCore occlusion); tombol LINDUNG = penghalang virtual.
+        bool covering, opponentCovering;
+        float coverStamina = 3f, coverVulnerableUntil;
+        Button coverButton;
+        GameObject opponentCoverObj;
         // Efek damage PVP: flash avatar, avatar tumbang, indikator arah.
         float opponentFlashTimer, avatarFallTimer, hurtDirTimer, hurtDirAngle;
         float monsterDirTimer, monsterDirAngle;
@@ -728,7 +734,7 @@ namespace UkkazuMonsterAR
         void UpdateStepDetection()
         {
             recentStepRate = Mathf.Max(0f, recentStepRate - Time.deltaTime * 0.5f);
-            if (!Playing || IsVersus || !stepDetectOn || downed) return;
+            if (!Playing || !stepDetectOn || downed) return;
 #if ENABLE_INPUT_SYSTEM
             if (Accelerometer.current == null) return;
             float mag = Accelerometer.current.acceleration.ReadValue().magnitude;
@@ -1542,7 +1548,24 @@ namespace UkkazuMonsterAR
                 Teal, new Vector2(0.5f, 0.30f), new Vector2(0.5f, 0.30f),
                 new Vector2(-280f, -60f), new Vector2(280f, 60f),
                 RevivePartner, 40);
+            if (coverButton != null)
+                coverButton.gameObject.SetActive(IsVersus && Playing);
             reviveButton.gameObject.SetActive(false);
+            coverButton = MakeRoundButton(hudPanel.transform, "LINDUNG",
+                HudSprites.Diamond, NavyButton, new Vector2(0f, 0f),
+                new Vector2(190f, 360f), 150f, 170f, null, 30,
+                out _, out _);
+            var coverTrigger = coverButton.gameObject
+                .AddComponent<EventTrigger>();
+            var downEntry = new EventTrigger.Entry
+            { eventID = EventTriggerType.PointerDown };
+            downEntry.callback.AddListener(_ => SetCovering(true));
+            coverTrigger.triggers.Add(downEntry);
+            var upEntry = new EventTrigger.Entry
+            { eventID = EventTriggerType.PointerUp };
+            upEntry.callback.AddListener(_ => SetCovering(false));
+            coverTrigger.triggers.Add(upEntry);
+            coverButton.gameObject.SetActive(false);
             cancelButton = MakeButton(hudPanel.transform,
                 "BATAL / KEMBALI KE MENU",
                 new Color32(150, 45, 38, 230),
@@ -1848,6 +1871,8 @@ namespace UkkazuMonsterAR
                   "dan barang pecah. Jangan berlari membelakangi\n" +
                   "ruangan — berbalik dulu, lihat jalanmu.\n" +
                   "Berhenti bila pusing. Anak-anak didampingi.\n" +
+                  "PVP: dinding asli BELUM melindungi — tahan tombol\n" +
+                  "LINDUNG untuk berlindung virtual (stamina terbatas).\n" +
                   "Turunkan HP saat jeda antar-wave, istirahat sebentar.";
         }
 
@@ -2045,6 +2070,8 @@ namespace UkkazuMonsterAR
             powerUps.Clear();
             if (opponentAvatar != null) Destroy(opponentAvatar);
             opponentAvatar = null;
+            if (opponentCoverObj != null) Destroy(opponentCoverObj);
+            opponentCoverObj = null;
         }
 
         void StartGame(GameMode mode)
@@ -2079,6 +2106,8 @@ namespace UkkazuMonsterAR
             downed = false; partnerDowned = false; gameOverShown = false;
             partnerHpValue = 100f; bossSpawned = false; nextPowerUpId = 1;
             versusInvulnUntil = 0f; downCount = 0;
+            covering = false; opponentCovering = false;
+            coverStamina = 3f; coverVulnerableUntil = 0f;
             weapon = 0; ammo[0] = magSize[0]; ammo[1] = magSize[1];
             playerPos = new Vector3(0f, 1.6f, 0f);
             partnerPos = playerPos; partnerPosKnown = false;
@@ -2653,6 +2682,11 @@ namespace UkkazuMonsterAR
         void Shoot()
         {
             if (!Playing || downed || shootCooldown > 0f) return;
+            if (covering)
+            {
+                ShowMessage("Sedang berlindung — lepas LINDUNG untuk menembak", 1.2f);
+                return;
+            }
             if (reloading) return;
             if (ammo[weapon] <= 0) { StartReload(); return; }
             ammo[weapon]--;
@@ -2755,6 +2789,18 @@ namespace UkkazuMonsterAR
         void VersusHitOpponent(float dmg, Vector3 at)
         {
             if (Time.time < versusInvulnUntil) return;
+            if (opponentCovering)
+            {
+                // Tembakan mengenai penghalang virtual lawan.
+                Play(hitClip);
+                Burst(at, new Color(0.6f, 0.85f, 1f), 12);
+                SpawnPopup(at + Vector3.up * 0.45f, "TERBLOKIR",
+                    new Color(0.6f, 0.85f, 1f), 0.1f);
+                ShowKillFeed("Tembakan terblokir lindungan lawan");
+                net.Send("VBLOCK|" + VersusRound);
+                RefreshHud();
+                return;
+            }
             opponentHp -= dmg;
             Play(hitClip);
             bool kill = opponentHp <= 0f;
@@ -2774,6 +2820,35 @@ namespace UkkazuMonsterAR
                 Play(killClip);
             }
             RefreshHud();
+        }
+
+        void SetCovering(bool on)
+        {
+            if (!IsVersus || !Playing || downed) { covering = false; return; }
+            if (on && coverStamina > 0.15f) covering = true;
+            else if (!on && covering)
+            {
+                covering = false;
+                coverVulnerableUntil = Time.time + 0.4f; // jeda rentan
+            }
+        }
+
+        void UpdateCover()
+        {
+            if (!IsVersus) return;
+            if (covering)
+            {
+                coverStamina -= Time.deltaTime;
+                if (coverStamina <= 0f)
+                {
+                    coverStamina = 0f;
+                    covering = false;
+                    coverVulnerableUntil = Time.time + 0.4f;
+                    ShowMessage("Stamina lindung habis!", 1.5f);
+                }
+            }
+            else coverStamina = Mathf.Min(3f,
+                coverStamina + Time.deltaTime * (3f / 5f));
         }
 
         void FlashOpponentAvatar()
@@ -2983,6 +3058,38 @@ namespace UkkazuMonsterAR
                     playerPos.z + Mathf.Cos(ang) * 5f);
             opponentAvatar.transform.LookAt(
                 new Vector3(playerPos.x, 1.05f, playerPos.z));
+            // Avatar merunduk + penghalang virtual saat lawan berlindung.
+            var av = opponentAvatar.transform;
+            av.localScale = opponentCovering
+                ? new Vector3(0.85f, 0.62f, 0.85f)
+                : new Vector3(0.85f, 0.95f, 0.85f);
+            if (opponentCovering && opponentCoverObj == null)
+            {
+                opponentCoverObj =
+                    GameObject.CreatePrimitive(PrimitiveType.Cube);
+                opponentCoverObj.name = "OpponentCover";
+                opponentCoverObj.transform.localScale =
+                    new Vector3(1.5f, 1.15f, 0.22f);
+                opponentCoverObj.GetComponent<Renderer>().material =
+                    ColoredMaterial(new Color(0.35f, 0.42f, 0.5f));
+                Destroy(opponentCoverObj.GetComponent<Collider>());
+            }
+            if (opponentCoverObj != null)
+            {
+                opponentCoverObj.SetActive(opponentCovering);
+                if (opponentCovering)
+                {
+                    Vector3 toward = (playerPos - av.position);
+                    toward.y = 0f; toward.Normalize();
+                    opponentCoverObj.transform.position =
+                        av.position + toward * 0.55f +
+                        new Vector3(0f, -0.45f, 0f);
+                    opponentCoverObj.transform.LookAt(
+                        new Vector3(playerPos.x,
+                            opponentCoverObj.transform.position.y,
+                            playerPos.z));
+                }
+            }
         }
 
         // ================= UPDATE =================
@@ -3096,8 +3203,15 @@ namespace UkkazuMonsterAR
             if (stateText == null) return;
             if (!Playing || IsVersus)
             {
-                stateText.text = stepDetectOn && Playing
-                    ? "Langkah " + stepCount : "";
+                stateText.text = !Playing ? ""
+                    : covering
+                        ? "BERLINDUNG " + coverStamina.ToString("0.0") + " dtk"
+                        : opponentCovering
+                            ? "Lawan berlindung — tunggu stamina habis!"
+                            : "LINDUNG siap " +
+                              coverStamina.ToString("0.0") + "/3 dtk";
+                stateText.color = covering
+                    ? new Color(0.55f, 0.9f, 1f) : Color.white;
                 return;
             }
             Monster nearest = null; float best = float.MaxValue;
@@ -3132,6 +3246,7 @@ namespace UkkazuMonsterAR
         {
             ApplySafeArea();
             UpdateStepDetection();
+            UpdateCover();
             UpdateLook();
             UpdateMonsterStateHud();
             UpdateWebcamQuad();
@@ -3368,7 +3483,8 @@ namespace UkkazuMonsterAR
                         "|" + N(CurrentYawDelta));
                 if (IsVersus)
                     net.Send("POS|" + N(CurrentYawDelta) + "|" +
-                        N0(playerHp) + "|" + VersusRound);
+                        N0(playerHp) + "|" + VersusRound + "|" +
+                        (covering ? "1" : "0"));
             }
             if (IsVersus) UpdateOpponentAvatar();
         }

@@ -206,3 +206,8 @@ atau satu HP jadi hotspot dan HP lain ikut hotspot itu. Matikan VPN di kedua HP.
   balik dinding/furnitur asli belum bisa — arah langkah = arah hadap,
   sembunyi = memutus garis pandang virtual + menjauh. ARCore occlusion
   fase berikutnya.
+- [ ] PVP berlindung: tahan tombol LINDUNG (kiri) — tidak bisa menembak,
+  stamina 3 detik habis lalu isi ulang ±5 detik, lepas = bisa menembak.
+  Di HP lawan avatar merunduk di balik penghalang virtual; tembakan yang
+  mengenai saat berlindung tampil "TERBLOKIR", HP tidak berkurang.
+  Dinding asli BELUM melindungi (belum ARCore occlusion).

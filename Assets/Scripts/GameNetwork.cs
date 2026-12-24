@@ -250,6 +250,9 @@ namespace UkkazuMonsterAR
                     {
                         opponentYawDelta = yawDelta;
                         opponentHp = Mathf.Clamp(oppHp, 0f, 100f);
+                        // Status berlindung lawan (field opsional).
+                        opponentCovering =
+                            parts.Length >= 5 && parts[4] == "1";
                         RefreshHud();
                     }
                     break;
@@ -276,9 +279,24 @@ namespace UkkazuMonsterAR
                                 PlayerCamera.transform.eulerAngles.y,
                                 bearing);
                         }
-                        DamagePlayer(Mathf.Clamp(vDmg, 0f, 200f),
+                        if (covering)
+                        {
+                            ShowMessage("TERBLOKIR lindunganmu!", 1.2f);
+                            Play(hitClip);
+                        }
+                        else DamagePlayer(Mathf.Clamp(vDmg, 0f, 200f),
                             fromAngle);
                         RefreshHud();
+                    }
+                    break;
+
+                case "VBLOCK": // tembakan kita terblokir / lawan terblokir
+                    if (IsVersus && Playing)
+                    {
+                        ShowMessage(covering
+                            ? "TERBLOKIR lindunganmu!"
+                            : "Tembakan terblokir lindungan lawan", 1.2f);
+                        Play(hitClip);
                     }
                     break;
 
