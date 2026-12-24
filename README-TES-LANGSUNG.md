@@ -94,10 +94,20 @@ atau satu HP jadi hotspot dan HP lain ikut hotspot itu. Matikan VPN di kedua HP.
    manual seperti co-op).
 3. **Saling berhadapan** saat mulai. Avatar lawan tampil 5 meter di depan dan
    bergeser mengikuti gerakan/putaran HP lawan — bergerak untuk mengelak.
-4. Yang dicek:
-   - Tembakan kena mengurangi HP lawan (terlihat di "HP lawan").
-   - HP habis = ronde selesai di kedua HP, skor ronde sama, HP penuh lagi,
-     ada jeda 2 detik antar ronde. Pertama menang **3 ronde** = menang versus.
+4. Versus **tanpa monster sama sekali** — tidak ada wave, boss, atau
+   power-up; murni tembak antar pemain lewat avatar lawan.
+5. Yang dicek:
+   - Tembakan kena: tracer ke avatar lawan, avatar berkedip merah, angka
+     damage melayang, hitmarker X (merah saat kill), bar HP lawan di bawah
+     kompas berkurang. Crosshair memerah saat membidik avatar lawan, dan
+     kompas menampilkan penanda "LAWAN" + jarak.
+   - Kena tembak lawan: layar berkedip merah, panah merah menunjuk arah
+     datangnya tembakan, HP sendiri berkurang; HP di bawah 28 layar
+     berdenyut merah (sekarat).
+   - HP habis = avatar tumbang (rebah + mengecil), banner ronde menang/
+     kalah tampil, ronde selesai di kedua HP, skor ronde sama, HP penuh
+     lagi, ada jeda kebal 2 detik antar ronde. Pertama menang **3 ronde**
+     = menang versus.
    - Putus koneksi di tengah: yang masih terhubung dinyatakan menang.
 
 ### Kalau gagal terhubung

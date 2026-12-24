@@ -279,6 +279,10 @@ namespace UkkazuMonsterAR
         readonly List<PowerUp> powerUps = new List<PowerUp>();
         GameObject opponentAvatar;
         float opponentHp = 100f, opponentYawDelta;
+        // Efek damage PVP: flash avatar, avatar tumbang, indikator arah.
+        float opponentFlashTimer, avatarFallTimer, hurtDirTimer, hurtDirAngle;
+        Renderer[] opponentRenderers;
+        Color[] opponentColors;
 
         // --- kamera / gyro ---
         WebCamTexture webcam;
@@ -300,6 +304,8 @@ namespace UkkazuMonsterAR
         Text crosshairText, hitmarkerText, compassText, killFeedText, weaponText;
         Text slot1Text, slot2Text, hpNumberText;
         Image hpFill, damageFlash, crosshairRing, slot1Img, slot2Img;
+        Image opponentHpFill, opponentHpBg;
+        Text damageDirText;
         Button reviveButton, cancelButton;
         InputField ipInput;
         AudioSource audioSource;
@@ -785,6 +791,35 @@ namespace UkkazuMonsterAR
                 new Color(1f, 1f, 1f, 0.9f),
                 new Vector2(0.2f, 1f), new Vector2(0.8f, 1f),
                 new Vector2(0, -58), new Vector2(0, -14));
+            // Bar HP lawan (versus saja) di bawah kompas.
+            var oppBgGo = new GameObject("OpponentHpBg");
+            oppBgGo.transform.SetParent(hudPanel.transform, false);
+            opponentHpBg = oppBgGo.AddComponent<Image>();
+            opponentHpBg.color = new Color(0, 0, 0, 0.5f);
+            opponentHpBg.raycastTarget = false;
+            var oppBgRt = oppBgGo.GetComponent<RectTransform>();
+            oppBgRt.anchorMin = new Vector2(0.3f, 1f);
+            oppBgRt.anchorMax = new Vector2(0.7f, 1f);
+            oppBgRt.offsetMin = new Vector2(0, -88);
+            oppBgRt.offsetMax = new Vector2(0, -64);
+            var oppGo = new GameObject("OpponentHpFill");
+            oppGo.transform.SetParent(oppBgGo.transform, false);
+            opponentHpFill = oppGo.AddComponent<Image>();
+            opponentHpFill.color = new Color(0.95f, 0.35f, 0.25f);
+            opponentHpFill.raycastTarget = false;
+            opponentHpFill.type = Image.Type.Filled;
+            opponentHpFill.fillMethod = Image.FillMethod.Horizontal;
+            var oppRt = oppGo.GetComponent<RectTransform>();
+            oppRt.anchorMin = Vector2.zero; oppRt.anchorMax = Vector2.one;
+            oppRt.offsetMin = new Vector2(3, 3);
+            oppRt.offsetMax = new Vector2(-3, -3);
+            opponentHpBg.gameObject.SetActive(false);
+            // Indikator arah tembakan lawan: panah merah mengelilingi
+            // crosshair, menunjuk sisi datangnya tembakan.
+            damageDirText = MakeText(hudPanel.transform, "\u25B2", 54,
+                new Color(1f, 0.2f, 0.15f, 0f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(-45, 105), new Vector2(45, 195));
             // Skor/wave/kill ringkas kiri atas.
             scoreText = MakeText(hudPanel.transform, "Skor 0", 28, Color.white,
                 new Vector2(0f, 1f), new Vector2(0.45f, 1f),
@@ -1012,6 +1047,13 @@ namespace UkkazuMonsterAR
             else if (Playing && IsVersus)
                 statusText.text = "HP lawan: " +
                     Mathf.Max(0, Mathf.CeilToInt(opponentHp));
+            if (opponentHpBg != null)
+            {
+                opponentHpBg.gameObject.SetActive(Playing && IsVersus);
+                if (opponentHpFill != null)
+                    opponentHpFill.fillAmount =
+                        Mathf.Clamp01(opponentHp / 100f);
+            }
         }
 
         // ================= ALUR GAME =================
@@ -1660,17 +1702,7 @@ namespace UkkazuMonsterAR
                 if (IsVersus && opponentAvatar != null &&
                     hit.collider.gameObject == opponentAvatar)
                 {
-                    hitSomething = true;
-                    SpawnTracer(endPoint, true);
-                    opponentHp -= dmg;
-                    Play(hitClip);
-                    ShowHitmarker(opponentHp <= 0f);
-                    Burst(endPoint, new Color(0.4f, 0.65f, 1f), 8);
-                    SpawnPopup(endPoint + Vector3.up * 0.3f,
-                        "-" + Mathf.RoundToInt(dmg), Color.white, 0.08f);
-                    net.Send("VHIT|" + N0(dmg) + "|" + VersusRound);
-                    ShowMessage("Kena! HP lawan " +
-                        Mathf.Max(0, Mathf.CeilToInt(opponentHp)), 1.2f);
+                    VersusHitOpponent(dmg, endPoint);
                     return;
                 }
 
@@ -1681,6 +1713,23 @@ namespace UkkazuMonsterAR
                     SpawnTracer(endPoint, true);
                     float headY = m.transform.position.y + m.height * 0.72f;
                     DamageMonster(m, dmg, hit.point.y >= headY, hit.point);
+                    return;
+                }
+            }
+
+            // Aim assist versus: avatar lawan dekat garis bidik ikut kena.
+            if (IsVersus && opponentAvatar != null &&
+                Time.time >= versusInvulnUntil)
+            {
+                float maxAng = weapon == 1 ? 7f : 4.5f;
+                Vector3 center = opponentAvatar.transform.position +
+                    Vector3.up * 0.35f;
+                if (Vector3.Angle(ray.direction, center - ray.origin) <
+                    maxAng)
+                {
+                    SpawnTracer(center, true);
+                    VersusHitOpponent(weapon == 1 ? dmg : dmg * 0.85f,
+                        center);
                     return;
                 }
             }
@@ -1717,6 +1766,52 @@ namespace UkkazuMonsterAR
             SpawnTracer(endPoint, hitSomething);
         }
 
+        // Tembakan kita kena avatar lawan (versus): efek + kirim VHIT.
+        // VHIT membawa arah hadap penembak supaya HP lawan bisa
+        // menampilkan indikator arah tembakan.
+        void VersusHitOpponent(float dmg, Vector3 at)
+        {
+            if (Time.time < versusInvulnUntil) return;
+            opponentHp -= dmg;
+            Play(hitClip);
+            bool kill = opponentHp <= 0f;
+            ShowHitmarker(kill);
+            FlashOpponentAvatar();
+            Burst(at, new Color(1f, 0.45f, 0.2f), kill ? 22 : 10);
+            SpawnPopup(at + Vector3.up * 0.45f,
+                "-" + Mathf.RoundToInt(dmg),
+                kill ? new Color(1f, 0.3f, 0.2f) : Color.white,
+                kill ? 0.12f : 0.09f);
+            net.Send("VHIT|" + N0(dmg) + "|" + VersusRound + "|" +
+                N(CurrentYawDelta));
+            if (kill)
+            {
+                avatarFallTimer = 1.7f;
+                ShowKillFeed("Lawan tumbang!");
+                Play(killClip);
+            }
+            RefreshHud();
+        }
+
+        void FlashOpponentAvatar()
+        {
+            opponentFlashTimer = 0.22f;
+            if (opponentRenderers == null) return;
+            foreach (var r in opponentRenderers)
+                if (r != null)
+                    r.material.color = new Color(1f, 0.25f, 0.2f);
+        }
+
+        void RestoreOpponentColors()
+        {
+            if (opponentRenderers == null || opponentColors == null)
+                return;
+            for (int i = 0; i < opponentRenderers.Length; i++)
+                if (opponentRenderers[i] != null)
+                    opponentRenderers[i].material.color =
+                        opponentColors[i];
+        }
+
         void DamageMonster(Monster m, float dmg, bool headshot,
             Vector3? hitPoint = null)
         {
@@ -1746,14 +1841,22 @@ namespace UkkazuMonsterAR
             else RefreshHud();
         }
 
-        public void DamagePlayer(float dmg)
+        public void DamagePlayer(float dmg, float? fromAngleDeg = null)
         {
             if (!Playing || downed) return;
             if (IsVersus && Time.time < versusInvulnUntil) return;
             playerHp -= dmg;
             Play(hurtClip);
             if (soundOn) Handheld.Vibrate();
-            damageFlash.color = new Color(1f, 0f, 0f, 0.38f);
+            damageFlash.color = new Color(1f, 0f, 0f,
+                IsVersus ? 0.5f : 0.38f);
+            if (fromAngleDeg.HasValue)
+            {
+                hurtDirAngle = fromAngleDeg.Value;
+                hurtDirTimer = 0.9f;
+            }
+            if (hpNumberText != null)
+                hpNumberText.color = new Color(1f, 0.35f, 0.3f);
             RefreshHud();
             if (playerHp <= 0f)
             {
@@ -1801,6 +1904,7 @@ namespace UkkazuMonsterAR
             RefreshHud();
             if (versusWins >= 3 || opponentWins >= 3)
             {
+                if (versusWins >= 3) avatarFallTimer = 1.7f;
                 GameOver(versusWins >= 3 ? "KAMU MENANG VERSUS!" : "LAWAN MENANG VERSUS");
                 return;
             }
@@ -1810,7 +1914,12 @@ namespace UkkazuMonsterAR
             reloading = false; shootCooldown = 0f;
             versusInvulnUntil = Time.time + 2f; // jeda antar ronde
             ammo[0] = magSize[0]; ammo[1] = magSize[1];
-            ShowMessage(iWon ? "Ronde untukmu! Lanjut..." : "Ronde untuk lawan. Balas!", 3f);
+            ShowMessage(iWon
+                ? "RONDE UNTUKMU!  " + versusWins + " - " + opponentWins
+                : "RONDE UNTUK LAWAN  " + versusWins + " - " +
+                  opponentWins + "\nBalas di ronde berikutnya!", 3f);
+            ShowKillFeed(iWon ? "Kamu memenangkan ronde"
+                : "Lawan memenangkan ronde");
             RefreshHud();
         }
 
@@ -1829,12 +1938,38 @@ namespace UkkazuMonsterAR
             head.GetComponent<Renderer>().material =
                 ColoredMaterial(new Color(0.95f, 0.8f, 0.65f));
             Destroy(head.GetComponent<Collider>());
+            opponentRenderers =
+                opponentAvatar.GetComponentsInChildren<Renderer>();
+            opponentColors = new Color[opponentRenderers.Length];
+            for (int i = 0; i < opponentRenderers.Length; i++)
+                opponentColors[i] = opponentRenderers[i].material.color;
+            avatarFallTimer = 0f;
+            opponentFlashTimer = 0f;
             UpdateOpponentAvatar();
         }
 
         void UpdateOpponentAvatar()
         {
             if (opponentAvatar == null) return;
+            if (avatarFallTimer > 0f)
+            {
+                // Avatar tumbang: rebah + mengecil selama jeda ronde.
+                avatarFallTimer -= Time.deltaTime;
+                float t = 1f - Mathf.Clamp01(avatarFallTimer / 1.7f);
+                var tr = opponentAvatar.transform;
+                tr.rotation = Quaternion.Euler(
+                    Mathf.Lerp(0f, 82f, t), tr.eulerAngles.y, 0f);
+                tr.position = new Vector3(tr.position.x,
+                    Mathf.Lerp(1.05f, 0.45f, t), tr.position.z);
+                float sc = Mathf.Lerp(1f, 0.55f, t);
+                tr.localScale = new Vector3(0.85f, 0.95f, 0.85f) * sc;
+                if (avatarFallTimer <= 0f)
+                {
+                    tr.localScale = new Vector3(0.85f, 0.95f, 0.85f);
+                    RestoreOpponentColors();
+                }
+                return;
+            }
             // Avatar lawan 5 meter di depan titik awal; bergeser mengikuti
             // perubahan arah hadap HP lawan (mengelak dengan bergerak/berputar).
             float ang = -opponentYawDelta * Mathf.Deg2Rad;
@@ -1864,7 +1999,19 @@ namespace UkkazuMonsterAR
                         PlayerCamera.transform.position, m.transform.position);
                     if (d < bestDist) { bestDist = d; nearest = m; }
                 }
-                if (nearest != null && Playing)
+                if (IsVersus && opponentAvatar != null && Playing)
+                {
+                    Vector3 to = opponentAvatar.transform.position -
+                        PlayerCamera.transform.position;
+                    float bearing = Mathf.Atan2(to.x, to.z) *
+                        Mathf.Rad2Deg;
+                    float rel = Mathf.DeltaAngle(yawDeg, bearing);
+                    string arrow = Mathf.Abs(rel) < 18f ? "\u25B2"
+                        : rel > 0f ? "\u25B6" : "\u25C0";
+                    label += "   " + arrow + " LAWAN " +
+                        Mathf.RoundToInt(to.magnitude) + "m";
+                }
+                else if (nearest != null && Playing)
                 {
                     Vector3 to = nearest.transform.position -
                         PlayerCamera.transform.position;
@@ -1881,7 +2028,16 @@ namespace UkkazuMonsterAR
             if (crosshairRing != null && PlayerCamera != null)
             {
                 bool aiming = false;
-                if (Playing && !IsVersus)
+                if (Playing && IsVersus && opponentAvatar != null)
+                {
+                    Ray ray = PlayerCamera.ViewportPointToRay(
+                        new Vector3(0.5f, 0.5f, 0f));
+                    Vector3 center = opponentAvatar.transform.position +
+                        Vector3.up * 0.35f;
+                    aiming = Vector3.Angle(ray.direction,
+                        center - ray.origin) < 5f;
+                }
+                else if (Playing && !IsVersus)
                 {
                     Ray ray = PlayerCamera.ViewportPointToRay(
                         new Vector3(0.5f, 0.5f, 0f));
@@ -1934,11 +2090,35 @@ namespace UkkazuMonsterAR
                 statusTimer -= Time.deltaTime;
                 if (statusTimer <= 0f && messageText != null) messageText.text = "";
             }
-            if (damageFlash != null && damageFlash.color.a > 0f)
+            if (opponentFlashTimer > 0f)
+            {
+                opponentFlashTimer -= Time.deltaTime;
+                if (opponentFlashTimer <= 0f) RestoreOpponentColors();
+            }
+            if (hurtDirTimer > 0f && damageDirText != null)
+            {
+                hurtDirTimer -= Time.deltaTime;
+                var rt = damageDirText.GetComponent<RectTransform>();
+                float rad = hurtDirAngle * Mathf.Deg2Rad;
+                rt.anchoredPosition = new Vector2(
+                    Mathf.Sin(rad) * 150f, Mathf.Cos(rad) * 150f);
+                rt.localRotation =
+                    Quaternion.Euler(0f, 0f, -hurtDirAngle);
+                var dc = damageDirText.color;
+                dc.a = Mathf.Clamp01(hurtDirTimer / 0.9f);
+                damageDirText.color = dc;
+            }
+            if (damageFlash != null)
             {
                 var c = damageFlash.color;
                 c.a = Mathf.Max(0f, c.a - Time.deltaTime * 1.4f);
+                // Sekarat: tepi layar berdenyut merah.
+                if (Playing && playerHp > 0f && playerHp <= 28f && !downed)
+                    c.a = Mathf.Max(c.a,
+                        0.22f + 0.16f * Mathf.Sin(Time.time * 6f));
                 damageFlash.color = c;
+                if (hpNumberText != null && c.a <= 0.05f)
+                    hpNumberText.color = Color.white;
             }
             if (waitingForPeer)
             {

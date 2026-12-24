@@ -212,15 +212,36 @@ namespace UkkazuMonsterAR
                     {
                         opponentYawDelta = yawDelta;
                         opponentHp = Mathf.Clamp(oppHp, 0f, 100f);
+                        RefreshHud();
                     }
                     break;
 
                 case "VHIT": // versus: kita kena tembak lawan
+                    // Format: VHIT|damage|ronde|arahHadapPenembak
+                    // (field arah opsional; pesan lama tetap diterima).
                     if (IsVersus && Playing && parts.Length >= 3 &&
                         TryF(parts[1], out float vDmg) &&
                         TryI(parts[2], out int hitRound) &&
                         hitRound == VersusRound)
-                        DamagePlayer(Mathf.Clamp(vDmg, 0f, 200f));
+                    {
+                        // Indikator arah: posisi avatar lawan relatif
+                        // arah hadap kita (0=depan, +kanan, -kiri).
+                        float? fromAngle = null;
+                        if (opponentAvatar != null &&
+                            PlayerCamera != null)
+                        {
+                            Vector3 to = opponentAvatar.transform.position -
+                                PlayerCamera.transform.position;
+                            float bearing = Mathf.Atan2(to.x, to.z) *
+                                Mathf.Rad2Deg;
+                            fromAngle = Mathf.DeltaAngle(
+                                PlayerCamera.transform.eulerAngles.y,
+                                bearing);
+                        }
+                        DamagePlayer(Mathf.Clamp(vDmg, 0f, 200f),
+                            fromAngle);
+                        RefreshHud();
+                    }
                     break;
 
                 case "VROUND": // versus: lawan tumbang, ronde untuk kita
