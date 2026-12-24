@@ -48,6 +48,17 @@ sekeliling, klik tombol TEMBAK. (Kamera PC dipakai bila ada.)
 - Wave 5: boss **Bara** si Dragon muncul?
 - Warna/teksturnya tampil (Yeti putih, Crab berwarna), tidak pink/magenta?
 
+### Yang perlu dicek setelah perbaikan tembak/gyro/HUD (2026-12-24)
+- Tembakan mengenai monster: ada garis peluru (tracer), monster berkedip
+  merah, angka damage melayang, hitmarker X di crosshair (merah saat kill),
+  dan monster benar-benar mati setelah beberapa tembakan.
+- Crosshair ring memerah + menyempit saat membidik monster.
+- HUD baru: kompas arah di atas tengah (dengan penanda monster terdekat),
+  bar HP di bawah tengah, amunisi besar kanan bawah, tombol TEMBAK bundar,
+  slot senjata 1/2 kiri bawah bisa diketuk, kill feed kiri atas.
+- Layar tidak lagi bikin pusing: pandangan halus saat HP digerakkan,
+  horizon tetap datar, umpan kamera portrait tidak miring/memanjang.
+
 ## Cara tes 2 HP (multiplayer)
 Urutan penting: **host dulu, baru join.** Kedua HP harus di Wi-Fi yang sama,
 atau satu HP jadi hotspot dan HP lain ikut hotspot itu. Matikan VPN di kedua HP.
