@@ -21,7 +21,7 @@ namespace UkkazuMonsterAR.EditorTools
             PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
             PlayerSettings.allowedAutorotateToLandscapeLeft = true;
             PlayerSettings.allowedAutorotateToLandscapeRight = true;
-            PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel24;
+            PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
             PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevelAuto;
             PlayerSettings.Android.forceInternetPermission = true;
             // Pastikan FBX monster terimpor ulang sebagai animasi Legacy
@@ -41,7 +41,7 @@ namespace UkkazuMonsterAR.EditorTools
             Debug.Log("Ukkazu: project siap. Colok HP (USB debugging), " +
                       "lalu menu Ukkazu > Build APK Tes, atau File > Build And Run.");
             EditorUtility.DisplayDialog("Ukkazu Monster Hunter AR",
-                "Project siap untuk Android (landscape, min API 24, izin internet).\n\n" +
+                "Project siap untuk Android (landscape, min API 26 (Android 8.0+), izin internet).\n\n" +
                 "Berikutnya: colok HP dengan USB debugging, lalu " +
                 "Ukkazu > Build APK Tes, atau File > Build And Run.",
                 "OK");
