@@ -50,7 +50,7 @@ sekeliling, klik tombol TEMBAK. (Kamera PC dipakai bila ada.)
 
 ### Yang perlu dicek setelah perbaikan tembak/gyro/HUD (2026-12-24)
 - Tembakan mengenai monster: ada garis peluru (tracer), monster berkedip
-  merah, angka damage melayang, hitmarker X di crosshair (merah saat kill),
+  merah, angka damage melayang, hitmarker X di crosshair (kuning saat kill),
   dan monster benar-benar mati setelah beberapa tembakan.
 - Crosshair ring memerah + menyempit saat membidik monster.
 - HUD baru: kompas arah di atas tengah (dengan penanda monster terdekat),
@@ -65,12 +65,12 @@ atau satu HP jadi hotspot dan HP lain ikut hotspot itu. Matikan VPN di kedua HP.
 
 ### Co-op
 1. Install APK yang sama di 2 HP, sambungkan ke Wi-Fi/hotspot yang sama.
-2. HP pertama: **HOST CO-OP**. Layar menampilkan "menunggu kawan join" +
+2. HP pertama: **BUAT RUANGAN CO-OP**. Layar menampilkan "menunggu kawan join" +
    **IP HP host** (contoh `192.168.1.5`). Catat IP itu.
-3. HP kedua: kosongkan kolom IP lalu **JOIN CO-OP** untuk cari otomatis.
+3. HP kedua: kosongkan kolom IP lalu **GABUNG CO-OP** untuk cari otomatis.
    - Kalau lebih dari ±15 detik tidak ketemu (broadcast sering diblokir
      hotspot), tekan **BATAL / KEMBALI KE MENU**, isi kolom IP dengan IP host
-     dari langkah 2, lalu **JOIN CO-OP** lagi.
+     dari langkah 2, lalu **GABUNG CO-OP** lagi.
 4. Begitu terhubung, game mulai otomatis di kedua HP. Berdiri berdekatan dan
    **hadap arah yang sama** saat mulai, supaya posisi monster sama di kedua layar.
 5. Yang dicek:
@@ -89,8 +89,8 @@ atau satu HP jadi hotspot dan HP lain ikut hotspot itu. Matikan VPN di kedua HP.
      akan menunggu sampai yang lain ikut, baru mulai bersama.
 
 ### Versus
-1. HP pertama: **HOST VERSUS**, catat IP yang tampil.
-2. HP kedua: **JOIN VERSUS** (kosongkan IP untuk otomatis, atau isi IP host
+1. HP pertama: **BUAT RUANGAN PVP**, catat IP yang tampil.
+2. HP kedua: **GABUNG PVP** (kosongkan IP untuk otomatis, atau isi IP host
    manual seperti co-op).
 3. **Saling berhadapan** saat mulai. Avatar lawan tampil 5 meter di depan dan
    bergeser mengikuti gerakan/putaran HP lawan — bergerak untuk mengelak.
@@ -98,11 +98,11 @@ atau satu HP jadi hotspot dan HP lain ikut hotspot itu. Matikan VPN di kedua HP.
    power-up; murni tembak antar pemain lewat avatar lawan.
 5. Yang dicek:
    - Tembakan kena: tracer ke avatar lawan, avatar berkedip merah, angka
-     damage melayang, hitmarker X (merah saat kill), bar HP lawan di bawah
+     damage melayang, hitmarker X (kuning saat kill), bar HP lawan di bawah
      kompas berkurang. Crosshair memerah saat membidik avatar lawan, dan
-     kompas menampilkan penanda "LAWAN" + jarak.
+     kompas menampilkan penanda segitiga merah lawan.
    - Kena tembak lawan: layar berkedip merah, panah merah menunjuk arah
-     datangnya tembakan, HP sendiri berkurang; HP di bawah 28 layar
+     datangnya tembakan, HP sendiri berkurang; HP di bawah 25 layar
      berdenyut merah (sekarat).
    - HP habis = avatar tumbang (rebah + mengecil), banner ronde menang/
      kalah tampil, ronde selesai di kedua HP, skor ronde sama, HP penuh
@@ -149,3 +149,27 @@ atau satu HP jadi hotspot dan HP lain ikut hotspot itu. Matikan VPN di kedua HP.
 - Panah alert oranye kecil mengelilingi crosshair menunjuk arah monster
   yang baru menyerangmu (termasuk boss Bara; di co-op tampil di kedua HP),
   memudar ±1,5 detik — ikuti panahnya untuk menoleh ke penyerang.
+
+### Yang perlu dicek setelah HUD spesifikasi Ukkasya (2026-12-24)
+- [ ] Di ruangan terang / menghadap jendela: HP, amunisi, crosshair tetap
+  terbaca (latar navy tembus pandang + outline gelap).
+- [ ] Di ruangan redup: elemen gelap tidak hilang, tidak menyilaukan.
+- [ ] Jempol kanan bisa TEMBAK + RELOAD bergantian dengan menggelindingkan
+  jempol tanpa terangkat dari layar sambil memutar HP membidik.
+- [ ] Jempol kiri ganti Pistol <-> Shotgun (slot besar kiri bawah) tanpa
+  melihat ke bawah; slot aktif teal berbingkai putih.
+- [ ] Tidak ada tombol tertutup notch/kamera punch-hole atau gesture bar
+  (safe area); tengah layar bebas tombol.
+- [ ] Banner wave muncul di atas crosshair tanpa menutupi monster tengah.
+- [ ] Anak bisa menyebut HP dan sisa peluru sekilas (<2 detik): amunisi
+  angka besar berubah kuning saat rendah, merah berkedip saat habis;
+  bar HP hijau -> kuning (<50%) -> merah berdenyut (<25%).
+- [ ] Panah oranye (monster) / merah (tembakan PVP) hanya muncul bila
+  penyerang di luar bidang pandang, dari arah yang benar.
+- [ ] Kompas huruf U/T/S/B bergerak sesuai putaran badan; penanda monster
+  belah ketupat oranye, boss Bara ungu lebih besar, lawan segitiga merah.
+- [ ] Crosshair ring memerah + menyusut saat membidik; hitmarker X putih
+  saat kena, kuning + ring mengembang saat kill.
+- [ ] Menu utama (judul kiri, tombol mode kanan besar, satu aksi utama
+  teal), jeda, dan game over: semua tombol sekali tekan kena.
+- [ ] Main 5 menit: jempol tidak pegal, tidak ada elemen mengganggu bidikan.

@@ -302,14 +302,23 @@ namespace UkkazuMonsterAR
 
         // --- UI ---
         Canvas canvas;
+        Transform safeRoot;
         GameObject menuPanel, hudPanel, pausePanel, overPanel;
+        GameObject bannerPanel, statusPanel, killFeedPanel;
         Text scoreText, waveText, ammoText, statusText, messageText, overText, menuInfoText;
-        Text crosshairText, hitmarkerText, compassText, killFeedText, weaponText;
-        Text slot1Text, slot2Text, hpNumberText;
+        Text killFeedText, weaponText, pauseInfoText, opponentNameText;
+        Text slot1Text, slot2Text, slot1Ammo, slot2Ammo, hpNumberText;
         Image hpFill, damageFlash, crosshairRing, slot1Img, slot2Img;
         Image opponentHpFill, opponentHpBg;
-        Text damageDirText, monsterDirText;
-        Button reviveButton, cancelButton;
+        Image damageDirImg, monsterDirImg, hitmarkerRing;
+        Image fireFill, fireIcon, reloadFill, reloadIcon;
+        Outline slot1Border, slot2Border;
+        RectTransform crosshairGroup, hitmarkerGroup;
+        List<Image> crosshairParts, hitmarkerParts, compassTicks;
+        Text[] compassLetters;
+        Image compassMonsterMark, compassBossMark, compassOpponentMark;
+        readonly List<string> killFeedLines = new List<string>();
+        Button reviveButton, cancelButton, fireButton, reloadButton;
         InputField ipInput;
         AudioSource audioSource;
         AudioClip shootClip, hitClip, killClip, hurtClip, powerClip;
@@ -330,7 +339,7 @@ namespace UkkazuMonsterAR
         {
             Instance = this;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
-            // Landscape penuh ala shooter mobile (PUBG): kunci landscape,
+            // Landscape penuh ala shooter mobile: kunci landscape,
             // autorotate hanya kiri/kanan, portrait mati.
             Screen.orientation = ScreenOrientation.LandscapeLeft;
             Screen.autorotateToPortrait = false;
@@ -603,6 +612,25 @@ namespace UkkazuMonsterAR
         }
 
         // ================= UI =================
+        // Spesifikasi HUD Ukkasya: kanvas referensi 1920x1080 landscape,
+        // semua uGUI prosedural dari kode, latar navy tembus pandang +
+        // outline kontras ganda supaya terbaca di atas kamera terang
+        // maupun gelap, zona jempol kanan/kiri, tengah bebas tombol.
+        static readonly Color NavyPanel = new Color32(10, 25, 40, 140);
+        static readonly Color NavyButton = new Color32(10, 25, 40, 115);
+        static readonly Color NavySolid = new Color32(10, 25, 40, 255);
+        static readonly Color Teal = new Color32(14, 124, 123, 217);
+        static readonly Color TealBright = new Color32(20, 163, 154, 242);
+        static readonly Color GreyBlue = new Color32(91, 113, 131, 255);
+        static readonly Color TextSoft = new Color32(200, 216, 228, 242);
+        static readonly Color HpGreen = new Color32(46, 204, 113, 242);
+        static readonly Color HpYellow = new Color32(245, 176, 65, 242);
+        static readonly Color HpRed = new Color32(231, 76, 60, 242);
+        static readonly Color AimRed = new Color32(255, 59, 48, 255);
+        static readonly Color KillYellow = new Color32(255, 214, 10, 255);
+        static readonly Color MonsterOrange = new Color32(255, 140, 26, 242);
+        static readonly Color BossPurple = new Color32(155, 89, 182, 255);
+
         static Font UiFont()
         {
             var f = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
@@ -610,36 +638,88 @@ namespace UkkazuMonsterAR
             return f;
         }
 
+        static void AddOutline(Graphic g, float dist = 2f)
+        {
+            var o = g.gameObject.AddComponent<Outline>();
+            o.effectColor = NavySolid;
+            o.effectDistance = new Vector2(dist, -dist);
+            o.useGraphicAlpha = false;
+        }
+
         Text MakeText(Transform parent, string text, int size, Color color,
             Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax,
-            TextAnchor align = TextAnchor.MiddleCenter)
+            TextAnchor align = TextAnchor.MiddleCenter, bool bold = false)
         {
             var go = new GameObject("Text");
             go.transform.SetParent(parent, false);
             var t = go.AddComponent<Text>();
             t.text = text; t.font = UiFont(); t.fontSize = size; t.color = color;
+            t.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
             t.alignment = align; t.raycastTarget = false;
+            t.horizontalOverflow = HorizontalWrapMode.Wrap;
+            t.verticalOverflow = VerticalWrapMode.Overflow;
             var rt = t.rectTransform;
             rt.anchorMin = anchorMin; rt.anchorMax = anchorMax;
             rt.offsetMin = offsetMin; rt.offsetMax = offsetMax;
+            AddOutline(t, size >= 60 ? 3f : 2f);
             return t;
+        }
+
+        // Kotak panel anak dengan anchor/pivot/posisi/ukuran eksplisit.
+        Image MakeBox(Transform parent, string name, Color color,
+            Vector2 anchor, Vector2 pivot, Vector2 pos, Vector2 size,
+            Sprite sprite = null)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            var img = go.AddComponent<Image>();
+            img.color = color;
+            img.sprite = sprite;
+            img.raycastTarget = false;
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = anchor; rt.anchorMax = anchor;
+            rt.pivot = pivot;
+            rt.anchoredPosition = pos;
+            rt.sizeDelta = size;
+            return img;
         }
 
         Button MakeButton(Transform parent, string label, Color bg,
             Vector2 anchorMin, Vector2 anchorMax, Vector2 offsetMin, Vector2 offsetMax,
-            Action onClick, int fontSize = 30)
+            Action onClick, int fontSize = 34, string subtitle = null)
         {
             var go = new GameObject("Button_" + label);
             go.transform.SetParent(parent, false);
             var img = go.AddComponent<Image>();
             img.color = bg;
+            AddOutline(img, 2f);
             var btn = go.AddComponent<Button>();
             btn.targetGraphic = img;
+            var colors = btn.colors;
+            colors.normalColor = Color.white;
+            colors.highlightedColor = new Color(1.15f, 1.15f, 1.15f, 1f);
+            colors.pressedColor = new Color(0.8f, 0.95f, 0.95f, 1f);
+            btn.colors = colors;
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = anchorMin; rt.anchorMax = anchorMax;
             rt.offsetMin = offsetMin; rt.offsetMax = offsetMax;
-            MakeText(go.transform, label, fontSize, Color.white,
-                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            if (subtitle == null)
+            {
+                MakeText(go.transform, label, fontSize, Color.white,
+                    Vector2.zero, Vector2.one, new Vector2(16, 0),
+                    new Vector2(-16, 0), TextAnchor.MiddleCenter, true);
+            }
+            else
+            {
+                MakeText(go.transform, label, fontSize, Color.white,
+                    new Vector2(0f, 0.42f), Vector2.one,
+                    new Vector2(28, 0), new Vector2(-16, 0),
+                    TextAnchor.MiddleLeft, true);
+                MakeText(go.transform, subtitle, 30, TextSoft,
+                    Vector2.zero, new Vector2(1f, 0.44f),
+                    new Vector2(28, 0), new Vector2(-16, 0),
+                    TextAnchor.MiddleLeft);
+            }
             if (onClick != null) btn.onClick.AddListener(() => onClick());
             return btn;
         }
@@ -647,99 +727,217 @@ namespace UkkazuMonsterAR
         GameObject MakePanel(string name, Color bg)
         {
             var go = new GameObject(name);
-            go.transform.SetParent(canvas.transform, false);
+            go.transform.SetParent(safeRoot != null ? safeRoot : canvas.transform, false);
             var img = go.AddComponent<Image>();
             img.color = bg;
+            img.raycastTarget = bg.a > 0.01f;
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = Vector2.zero; rt.anchorMax = Vector2.one;
             rt.offsetMin = Vector2.zero; rt.offsetMax = Vector2.zero;
             return go;
         }
 
-        // Tombol bundar semi-transparan gaya shooter mobile.
-        Button MakeRoundButton(Transform parent, string label, Color bg,
-            Vector2 anchor, Vector2 center, float size, Action onClick,
-            int fontSize)
+        // Tombol bundar zona jempol: area sentuh lebih besar dari visual,
+        // ring putih, ikon prosedural + label di bawah ikon.
+        Button MakeRoundButton(Transform parent, string label, Sprite icon,
+            Color bg, Vector2 anchor, Vector2 center, float visualSize,
+            float touchSize, Action onClick, int fontSize,
+            out Image fill, out Image iconImg)
         {
             var go = new GameObject("RoundButton_" + label);
             go.transform.SetParent(parent, false);
-            var img = go.AddComponent<Image>();
-            img.color = bg;
-            img.sprite = CircleSprite();
+            var hit = go.AddComponent<Image>();
+            hit.color = new Color(0f, 0f, 0f, 0f);
             var btn = go.AddComponent<Button>();
-            btn.targetGraphic = img;
+            btn.targetGraphic = hit;
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = anchor; rt.anchorMax = anchor;
+            rt.pivot = new Vector2(0.5f, 0.5f);
             rt.anchoredPosition = center;
-            rt.sizeDelta = new Vector2(size, size);
-            MakeText(go.transform, label, fontSize, Color.white,
-                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            rt.sizeDelta = new Vector2(touchSize, touchSize);
+            fill = MakeBox(go.transform, "Fill", bg,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(visualSize, visualSize),
+                HudSprites.Circle);
+            MakeBox(go.transform, "Ring", Color.white,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(visualSize, visualSize),
+                HudSprites.Ring);
+            iconImg = null;
+            if (icon != null)
+            {
+                float iconSize = visualSize * 0.42f;
+                iconImg = MakeBox(go.transform, "Icon", Color.white,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    new Vector2(0f, visualSize * 0.10f),
+                    new Vector2(iconSize, iconSize), icon);
+            }
+            if (!string.IsNullOrEmpty(label))
+                MakeText(go.transform, label, fontSize, Color.white,
+                    new Vector2(0f, 0.10f), new Vector2(1f, 0.38f),
+                    Vector2.zero, Vector2.zero, TextAnchor.MiddleCenter, true);
             if (onClick != null) btn.onClick.AddListener(() => onClick());
             return btn;
         }
 
-        static Sprite circleSpriteCache;
-        static Sprite CircleSprite()
+        // Ikon prosedural putih dari Texture2D; warna via Image.color.
+        static class HudSprites
         {
-            if (circleSpriteCache != null) return circleSpriteCache;
-            int n = 128;
-            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
-            var px = new Color[n * n];
-            for (int y = 0; y < n; y++)
-                for (int x = 0; x < n; x++)
+            static readonly Dictionary<string, Sprite> Cache =
+                new Dictionary<string, Sprite>();
+
+            static Sprite Make(string name, Func<float, float, bool> inside,
+                int n = 128)
+            {
+                if (Cache.TryGetValue(name, out var s)) return s;
+                var tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+                var px = new Color[n * n];
+                for (int y = 0; y < n; y++)
+                    for (int x = 0; x < n; x++)
+                    {
+                        float u = (x + 0.5f) / n * 2f - 1f;
+                        float v = (y + 0.5f) / n * 2f - 1f;
+                        px[y * n + x] = inside(u, v)
+                            ? Color.white : new Color(1f, 1f, 1f, 0f);
+                    }
+                tex.SetPixels(px);
+                tex.Apply();
+                s = Sprite.Create(tex, new Rect(0, 0, n, n),
+                    new Vector2(0.5f, 0.5f));
+                Cache[name] = s;
+                return s;
+            }
+
+            static bool InPoly(float x, float y, float[] pts)
+            {
+                bool inside = false;
+                for (int i = 0, j = pts.Length - 2; i < pts.Length; j = i, i += 2)
                 {
-                    float dx = (x - n / 2f) / (n / 2f);
-                    float dy = (y - n / 2f) / (n / 2f);
-                    float d = Mathf.Sqrt(dx * dx + dy * dy);
-                    px[y * n + x] = new Color(1f, 1f, 1f,
-                        Mathf.Clamp01((1f - d) * 24f));
+                    float xi = pts[i], yi = pts[i + 1];
+                    float xj = pts[j], yj = pts[j + 1];
+                    if ((yi > y) != (yj > y) &&
+                        x < (xj - xi) * (y - yi) / (yj - yi) + xi)
+                        inside = !inside;
                 }
-            tex.SetPixels(px);
-            tex.Apply();
-            circleSpriteCache = Sprite.Create(tex,
-                new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f));
-            return circleSpriteCache;
+                return inside;
+            }
+
+            public static Sprite Circle => Make("circle",
+                (u, v) => u * u + v * v <= 0.96f);
+            public static Sprite Ring => Make("ring", (u, v) =>
+            {
+                float d = Mathf.Sqrt(u * u + v * v);
+                return d <= 0.98f && d >= 0.86f;
+            });
+            public static Sprite Triangle => Make("triangle",
+                (u, v) => InPoly(u, v,
+                    new[] { 0f, 0.92f, -0.82f, -0.72f, 0.82f, -0.72f }));
+            public static Sprite Diamond => Make("diamond",
+                (u, v) => Mathf.Abs(u) + Mathf.Abs(v) <= 0.9f);
+            public static Sprite Heart => Make("heart", (u, v) =>
+            {
+                float a = (u + 0.38f) * (u + 0.38f) + (v - 0.34f) * (v - 0.34f);
+                float b = (u - 0.38f) * (u - 0.38f) + (v - 0.34f) * (v - 0.34f);
+                return a <= 0.30f || b <= 0.30f ||
+                    InPoly(u, v, new[] { -0.78f, 0.30f, 0.78f, 0.30f, 0f, -0.92f });
+            });
+            public static Sprite Pause => Make("pause", (u, v) =>
+                Mathf.Abs(v) <= 0.62f &&
+                ((u >= -0.52f && u <= -0.16f) || (u >= 0.16f && u <= 0.52f)));
+            public static Sprite Reload => Make("reload", (u, v) =>
+            {
+                float d = Mathf.Sqrt(u * u + v * v);
+                float ang = Mathf.Atan2(v, u) * Mathf.Rad2Deg;
+                bool arc = d >= 0.52f && d <= 0.82f && !(ang > 35f && ang < 115f);
+                bool head = InPoly(u, v, new[]
+                    { 0.05f, 0.98f, 0.72f, 0.62f, 0.10f, 0.34f });
+                return arc || head;
+            });
+            // Ring bidik + titik: ikon TEMBAK yang mudah dikenali anak.
+            public static Sprite Aim => Make("aim", (u, v) =>
+            {
+                float d = Mathf.Sqrt(u * u + v * v);
+                return (d <= 0.9f && d >= 0.68f) || d <= 0.22f;
+            });
+            public static Sprite Pistol => Make("pistol", (u, v) =>
+                InPoly(u, v, new[]
+                {
+                    -0.88f, 0.42f, 0.86f, 0.42f, 0.86f, 0.08f, 0.30f, 0.08f,
+                    0.18f, -0.18f, -0.02f, -0.18f, -0.10f, 0.02f,
+                    -0.34f, 0.02f, -0.52f, -0.78f, -0.86f, -0.78f,
+                    -0.66f, 0.08f, -0.88f, 0.08f
+                }));
+            public static Sprite Shotgun => Make("shotgun", (u, v) =>
+                InPoly(u, v, new[]
+                {
+                    -0.94f, 0.34f, 0.94f, 0.34f, 0.94f, 0.10f, 0.42f, 0.10f,
+                    0.34f, -0.16f, 0.02f, -0.16f, -0.04f, 0.06f,
+                    -0.48f, 0.06f, -0.70f, -0.42f, -0.94f, -0.62f,
+                    -0.86f, 0.10f, -0.94f, 0.10f
+                }));
+            public static Sprite Bullet => Make("bullet", (u, v) =>
+                Mathf.Abs(u) <= 0.30f && v >= -0.85f && v <= 0.35f ||
+                u * u + (v - 0.35f) * (v - 0.35f) <= 0.09f && v >= 0.35f);
+            // Gradien tepi layar untuk vignette damage.
+            public static Sprite Vignette
+            {
+                get
+                {
+                    if (Cache.TryGetValue("vignette", out var s)) return s;
+                    int n = 256;
+                    var tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
+                    var px = new Color[n * n];
+                    for (int y = 0; y < n; y++)
+                        for (int x = 0; x < n; x++)
+                        {
+                            float u = Mathf.Abs((x + 0.5f) / n * 2f - 1f);
+                            float v = Mathf.Abs((y + 0.5f) / n * 2f - 1f);
+                            float edge = Mathf.Max(u, v);
+                            float a = Mathf.Clamp01((edge - 0.55f) / 0.45f);
+                            px[y * n + x] = new Color(1f, 1f, 1f, a * a);
+                        }
+                    tex.SetPixels(px);
+                    tex.Apply();
+                    s = Sprite.Create(tex, new Rect(0, 0, n, n),
+                        new Vector2(0.5f, 0.5f));
+                    Cache["vignette"] = s;
+                    return s;
+                }
+            }
         }
 
-        // Ring crosshair: lingkaran tipis prosedural.
-        static Sprite ringSpriteCache;
-        static Sprite RingSprite()
-        {
-            if (ringSpriteCache != null) return ringSpriteCache;
-            int n = 128;
-            var tex = new Texture2D(n, n, TextureFormat.RGBA32, false);
-            var px = new Color[n * n];
-            for (int y = 0; y < n; y++)
-                for (int x = 0; x < n; x++)
-                {
-                    float dx = (x - n / 2f) / (n / 2f);
-                    float dy = (y - n / 2f) / (n / 2f);
-                    float d = Mathf.Sqrt(dx * dx + dy * dy);
-                    float a = Mathf.Clamp01(1f - Mathf.Abs(d - 0.82f) * 18f);
-                    px[y * n + x] = new Color(1f, 1f, 1f, a);
-                }
-            tex.SetPixels(px);
-            tex.Apply();
-            ringSpriteCache = Sprite.Create(tex,
-                new Rect(0, 0, n, n), new Vector2(0.5f, 0.5f));
-            return ringSpriteCache;
-        }
-
-        Image MakeSlot(int index, Vector2 center, out Text label)
+        Image MakeSlot(int index, float x, out Text label, out Text ammoLabel,
+            out Outline border)
         {
             var go = new GameObject("WeaponSlot" + (index + 1));
             go.transform.SetParent(hudPanel.transform, false);
             var img = go.AddComponent<Image>();
-            img.color = new Color(0f, 0f, 0f, 0.45f);
+            img.color = NavyButton;
             var btn = go.AddComponent<Button>();
             btn.targetGraphic = img;
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = rt.anchorMax = Vector2.zero;
-            rt.anchoredPosition = center;
-            rt.sizeDelta = new Vector2(176f, 104f);
+            rt.pivot = Vector2.zero;
+            rt.anchoredPosition = new Vector2(x, 40f);
+            rt.sizeDelta = new Vector2(240f, 130f);
+            border = go.AddComponent<Outline>();
+            border.effectColor = GreyBlue;
+            border.effectDistance = new Vector2(3f, -3f);
+            border.useGraphicAlpha = false;
+            MakeBox(go.transform, "Icon", Color.white,
+                new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
+                new Vector2(18f, 12f), new Vector2(96f, 64f),
+                index == 0 ? HudSprites.Pistol : HudSprites.Shotgun);
             label = MakeText(go.transform,
-                index == 0 ? "1  Pistol" : "2  Shotgun", 26, Color.white,
-                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+                (index + 1) + " " + (index == 0 ? "Pistol" : "Shotgun"),
+                30, Color.white,
+                new Vector2(0f, 0.55f), Vector2.one,
+                new Vector2(112f, 0f), new Vector2(-8f, 0f),
+                TextAnchor.MiddleLeft, true);
+            ammoLabel = MakeText(go.transform, "", 36, TextSoft,
+                Vector2.zero, new Vector2(1f, 0.48f),
+                new Vector2(112f, 0f), new Vector2(-8f, 0f),
+                TextAnchor.MiddleLeft, true);
             int captured = index;
             btn.onClick.AddListener(() => SelectWeapon(captured));
             return img;
@@ -751,6 +949,23 @@ namespace UkkazuMonsterAR
             weapon = index;
             ShowMessage(weapon == 0 ? "Pistol" : "Shotgun", 1f);
             RefreshHud();
+        }
+
+        // Safe area: notch/punch-hole/gesture bar tidak menutup tombol.
+        void ApplySafeArea()
+        {
+            if (safeRoot == null || Screen.width <= 0 || Screen.height <= 0)
+                return;
+            Rect sa = Screen.safeArea;
+            var rt = safeRoot.GetComponent<RectTransform>();
+            Vector2 min = new Vector2(sa.xMin / Screen.width,
+                sa.yMin / Screen.height);
+            Vector2 max = new Vector2(sa.xMax / Screen.width,
+                sa.yMax / Screen.height);
+            if (rt.anchorMin != min) rt.anchorMin = min;
+            if (rt.anchorMax != max) rt.anchorMax = max;
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
         }
 
         void BuildUI()
@@ -772,253 +987,408 @@ namespace UkkazuMonsterAR
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             var scaler = canvasGo.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1280f, 720f);
-            scaler.matchWidthOrHeight = 0.5f;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.matchWidthOrHeight = 1f; // match height: tombol konsisten
             canvasGo.AddComponent<GraphicRaycaster>();
 
-            // --- HUD gaya shooter mobile (semi-transparan, landscape) ---
-            hudPanel = MakePanel("HUD", new Color(0, 0, 0, 0));
-            hudPanel.GetComponent<Image>().raycastTarget = false;
+            var safeGo = new GameObject("SafeArea");
+            safeGo.transform.SetParent(canvas.transform, false);
+            safeRoot = safeGo.transform;
+            var safeRt = safeGo.AddComponent<RectTransform>();
+            safeRt.anchorMin = Vector2.zero; safeRt.anchorMax = Vector2.one;
+            safeRt.offsetMin = Vector2.zero; safeRt.offsetMax = Vector2.zero;
+            ApplySafeArea();
 
-            // Crosshair: ring + garis bidik + titik tengah.
-            var ringGo = new GameObject("CrosshairRing");
-            ringGo.transform.SetParent(hudPanel.transform, false);
-            crosshairRing = ringGo.AddComponent<Image>();
-            crosshairRing.sprite = RingSprite();
-            crosshairRing.color = new Color(1f, 1f, 1f, 0.85f);
-            crosshairRing.raycastTarget = false;
-            var ringRt = ringGo.GetComponent<RectTransform>();
-            ringRt.anchorMin = ringRt.anchorMax = new Vector2(0.5f, 0.5f);
-            ringRt.anchoredPosition = Vector2.zero;
-            ringRt.sizeDelta = new Vector2(84f, 84f);
-            crosshairText = MakeText(hudPanel.transform, "+", 44,
-                new Color(1f, 1f, 1f, 0.95f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                new Vector2(-40, -40), new Vector2(40, 40));
-            // Hitmarker X: putih saat kena, merah saat kill.
-            hitmarkerText = MakeText(hudPanel.transform, "X", 40,
-                new Color(1f, 1f, 1f, 0f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                new Vector2(-40, -40), new Vector2(40, 40));
-
-            // Kompas arah di atas tengah.
-            compassText = MakeText(hudPanel.transform, "N", 26,
-                new Color(1f, 1f, 1f, 0.9f),
-                new Vector2(0.32f, 1f), new Vector2(0.68f, 1f),
-                new Vector2(0, -52), new Vector2(0, -12));
-            // Bar HP lawan (versus saja) di bawah kompas.
-            var oppBgGo = new GameObject("OpponentHpBg");
-            oppBgGo.transform.SetParent(hudPanel.transform, false);
-            opponentHpBg = oppBgGo.AddComponent<Image>();
-            opponentHpBg.color = new Color(0, 0, 0, 0.5f);
-            opponentHpBg.raycastTarget = false;
-            var oppBgRt = oppBgGo.GetComponent<RectTransform>();
-            oppBgRt.anchorMin = new Vector2(0.38f, 1f);
-            oppBgRt.anchorMax = new Vector2(0.62f, 1f);
-            oppBgRt.offsetMin = new Vector2(0, -80);
-            oppBgRt.offsetMax = new Vector2(0, -58);
-            var oppGo = new GameObject("OpponentHpFill");
-            oppGo.transform.SetParent(oppBgGo.transform, false);
-            opponentHpFill = oppGo.AddComponent<Image>();
-            opponentHpFill.color = new Color(0.95f, 0.35f, 0.25f);
-            opponentHpFill.raycastTarget = false;
-            opponentHpFill.type = Image.Type.Filled;
-            opponentHpFill.fillMethod = Image.FillMethod.Horizontal;
-            var oppRt = oppGo.GetComponent<RectTransform>();
-            oppRt.anchorMin = Vector2.zero; oppRt.anchorMax = Vector2.one;
-            oppRt.offsetMin = new Vector2(3, 3);
-            oppRt.offsetMax = new Vector2(-3, -3);
-            opponentHpBg.gameObject.SetActive(false);
-            // Indikator arah tembakan lawan: panah merah mengelilingi
-            // crosshair, menunjuk sisi datangnya tembakan.
-            damageDirText = MakeText(hudPanel.transform, "\u25B2", 54,
-                new Color(1f, 0.2f, 0.15f, 0f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                new Vector2(-45, 105), new Vector2(45, 195));
-            // Panah alert monster penyerang: lebih kecil + oranye,
-            // mengelilingi crosshair menunjuk arah monster yang
-            // baru menyerang, supaya pemain tahu harus menoleh ke mana.
-            monsterDirText = MakeText(hudPanel.transform, "\u25B2", 36,
-                new Color(1f, 0.55f, 0.1f, 0f),
-                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                new Vector2(-30, 88), new Vector2(30, 148));
-            // Skor/wave/kill ringkas kiri atas.
-            scoreText = MakeText(hudPanel.transform, "Skor 0", 28, Color.white,
-                new Vector2(0f, 1f), new Vector2(0.30f, 1f),
-                new Vector2(16, -52), new Vector2(0, -12), TextAnchor.MiddleLeft);
-            waveText = MakeText(hudPanel.transform, "Wave 1", 24,
-                new Color(1f, 0.85f, 0.4f, 0.95f),
-                new Vector2(0f, 1f), new Vector2(0.30f, 1f),
-                new Vector2(16, -92), new Vector2(0, -54), TextAnchor.MiddleLeft);
-            // Kill feed kecil di bawah skor.
-            killFeedText = MakeText(hudPanel.transform, "", 24,
-                new Color(1f, 0.9f, 0.5f, 0.95f),
-                new Vector2(0f, 1f), new Vector2(0.34f, 1f),
-                new Vector2(16, -132), new Vector2(0, -94), TextAnchor.MiddleLeft);
-
-            // Banner pesan: di atas tengah, tidak menutupi crosshair lama.
-            messageText = MakeText(hudPanel.transform, "", 36,
-                new Color(1f, 0.9f, 0.3f),
-                new Vector2(0.2f, 0.76f), new Vector2(0.8f, 0.87f),
-                Vector2.zero, Vector2.zero);
-            statusText = MakeText(hudPanel.transform, "", 24, Color.white,
-                new Vector2(0.2f, 0.68f), new Vector2(0.8f, 0.75f),
-                Vector2.zero, Vector2.zero);
-
-            // Bar HP pemain di bawah tengah.
-            var hpBg = new GameObject("HpBg");
-            hpBg.transform.SetParent(hudPanel.transform, false);
-            var hpBgImg = hpBg.AddComponent<Image>();
-            hpBgImg.color = new Color(0, 0, 0, 0.5f);
-            hpBgImg.raycastTarget = false;
-            var hpBgRt = hpBg.GetComponent<RectTransform>();
-            hpBgRt.anchorMin = new Vector2(0.37f, 0f);
-            hpBgRt.anchorMax = new Vector2(0.63f, 0f);
-            hpBgRt.offsetMin = new Vector2(0, 26);
-            hpBgRt.offsetMax = new Vector2(0, 50);
-            var hpGo = new GameObject("HpFill");
-            hpGo.transform.SetParent(hpBg.transform, false);
-            hpFill = hpGo.AddComponent<Image>();
-            hpFill.color = new Color(0.25f, 0.9f, 0.35f);
-            hpFill.raycastTarget = false;
-            hpFill.type = Image.Type.Filled;
-            hpFill.fillMethod = Image.FillMethod.Horizontal;
-            var hpRt = hpGo.GetComponent<RectTransform>();
-            hpRt.anchorMin = Vector2.zero; hpRt.anchorMax = Vector2.one;
-            hpRt.offsetMin = new Vector2(3, 3); hpRt.offsetMax = new Vector2(-3, -3);
-            hpNumberText = MakeText(hudPanel.transform, "100", 24, Color.white,
-                new Vector2(0.37f, 0f), new Vector2(0.63f, 0f),
-                new Vector2(0, 50), new Vector2(0, 80));
-
-            // Amunisi besar kanan bawah + nama senjata/mode.
-            ammoText = MakeText(hudPanel.transform, "12", 64, Color.white,
-                new Vector2(0.68f, 0f), new Vector2(1f, 0f),
-                new Vector2(0, 252), new Vector2(-36, 332),
-                TextAnchor.MiddleRight);
-            weaponText = MakeText(hudPanel.transform, "Pistol - Semi", 24,
-                new Color(1f, 1f, 1f, 0.85f),
-                new Vector2(0.68f, 0f), new Vector2(1f, 0f),
-                new Vector2(0, 332), new Vector2(-36, 364),
-                TextAnchor.MiddleRight);
-
-            // Slot senjata 1/2 di kiri bawah, ketuk untuk ganti.
-            slot1Img = MakeSlot(0, new Vector2(112f, 78f), out slot1Text);
-            slot2Img = MakeSlot(1, new Vector2(304f, 78f), out slot2Text);
-
+            // Vignette damage layar penuh (di luar safe area).
             var flashGo = new GameObject("DamageFlash");
-            flashGo.transform.SetParent(hudPanel.transform, false);
+            flashGo.transform.SetParent(canvas.transform, false);
             damageFlash = flashGo.AddComponent<Image>();
-            damageFlash.color = new Color(1f, 0f, 0f, 0f);
+            damageFlash.sprite = HudSprites.Vignette;
+            damageFlash.color = new Color32(192, 57, 43, 0);
             damageFlash.raycastTarget = false;
             var frt = flashGo.GetComponent<RectTransform>();
             frt.anchorMin = Vector2.zero; frt.anchorMax = Vector2.one;
             frt.offsetMin = Vector2.zero; frt.offsetMax = Vector2.zero;
 
-            // Tombol tembak bundar besar kanan bawah; reload kecil di atasnya.
-            MakeRoundButton(hudPanel.transform, "TEMBAK",
-                new Color(0.85f, 0.2f, 0.15f, 0.55f),
-                new Vector2(1f, 0f), new Vector2(-140f, 150f), 190f, Shoot, 30);
-            MakeRoundButton(hudPanel.transform, "RELOAD",
-                new Color(0.2f, 0.2f, 0.2f, 0.5f),
-                new Vector2(1f, 0f), new Vector2(-302f, 150f), 110f,
-                StartReload, 22);
-            MakeRoundButton(hudPanel.transform, "II",
-                new Color(0f, 0f, 0f, 0.45f),
-                new Vector2(1f, 1f), new Vector2(-46f, -46f), 68f,
-                PauseGame, 28);
+            // --- HUD landscape: tengah bebas tombol ---
+            hudPanel = MakePanel("HUD", new Color(0, 0, 0, 0));
+            hudPanel.GetComponent<Image>().raycastTarget = false;
+
+            // Crosshair: ring 56 + garis + titik, outline gelap di belakang.
+            var crossGo = new GameObject("Crosshair");
+            crossGo.transform.SetParent(hudPanel.transform, false);
+            crosshairGroup = crossGo.GetComponent<RectTransform>() ??
+                crossGo.AddComponent<RectTransform>();
+            crosshairGroup.anchorMin = crosshairGroup.anchorMax =
+                new Vector2(0.5f, 0.5f);
+            crosshairGroup.anchoredPosition = Vector2.zero;
+            crosshairGroup.sizeDelta = new Vector2(140f, 140f);
+            crosshairParts = new List<Image>();
+            var ringDark = MakeBox(crossGo.transform, "RingDark", NavySolid,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(64f, 64f), HudSprites.Ring);
+            crosshairRing = MakeBox(crossGo.transform, "Ring", Color.white,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(56f, 56f), HudSprites.Ring);
+            crosshairParts.Add(crosshairRing);
+            for (int i = 0; i < 4; i++)
+            {
+                float a = i * 90f * Mathf.Deg2Rad;
+                var pos = new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * 47f;
+                var size = i % 2 == 0
+                    ? new Vector2(5f, 18f) : new Vector2(18f, 5f);
+                MakeBox(crossGo.transform, "LineDark", NavySolid,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    pos, size + new Vector2(4f, 4f));
+                crosshairParts.Add(MakeBox(crossGo.transform, "Line",
+                    Color.white, new Vector2(0.5f, 0.5f),
+                    new Vector2(0.5f, 0.5f), pos, size));
+            }
+            crosshairParts.Add(MakeBox(crossGo.transform, "Dot", Color.white,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(8f, 8f), HudSprites.Circle));
+            ringDark.gameObject.SetActive(true);
+
+            // Hitmarker X + ring kill mengembang.
+            var hitGo = new GameObject("Hitmarker");
+            hitGo.transform.SetParent(hudPanel.transform, false);
+            hitmarkerGroup = hitGo.AddComponent<RectTransform>();
+            hitmarkerGroup.anchorMin = hitmarkerGroup.anchorMax =
+                new Vector2(0.5f, 0.5f);
+            hitmarkerGroup.anchoredPosition = Vector2.zero;
+            hitmarkerGroup.sizeDelta = new Vector2(90f, 90f);
+            hitmarkerParts = new List<Image>();
+            for (int i = 0; i < 4; i++)
+            {
+                float a = (45f + i * 90f) * Mathf.Deg2Rad;
+                var pos = new Vector2(Mathf.Sin(a), Mathf.Cos(a)) * 24f;
+                var line = MakeBox(hitGo.transform, "HitLine", Color.white,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    pos, new Vector2(6f, 26f));
+                line.GetComponent<RectTransform>().localRotation =
+                    Quaternion.Euler(0f, 0f, -(45f + i * 90f));
+                hitmarkerParts.Add(line);
+            }
+            hitmarkerRing = MakeBox(hitGo.transform, "KillRing", KillYellow,
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(60f, 60f), HudSprites.Ring);
+            hitGo.SetActive(false);
+
+            // Panah arah: segitiga radius 300, hanya bila sumber di luar
+            // bidang pandang tengah (diatur di Update).
+            damageDirImg = MakeBox(hudPanel.transform, "DamageDir",
+                AimRed, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(0f, 300f), new Vector2(64f, 48f),
+                HudSprites.Triangle);
+            AddOutline(damageDirImg, 2f);
+            damageDirImg.color = new Color(AimRed.r, AimRed.g, AimRed.b, 0f);
+            monsterDirImg = MakeBox(hudPanel.transform, "MonsterDir",
+                MonsterOrange, new Vector2(0.5f, 0.5f),
+                new Vector2(0.5f, 0.5f), new Vector2(0f, 300f),
+                new Vector2(64f, 48f), HudSprites.Triangle);
+            AddOutline(monsterDirImg, 2f);
+            monsterDirImg.color = new Color(MonsterOrange.r,
+                MonsterOrange.g, MonsterOrange.b, 0f);
+
+            // Kompas atas tengah: panel 640x56, huruf U/T/S/B, tick 15°,
+            // penanda beda bentuk (monster belah ketupat, boss ungu+ring,
+            // lawan segitiga merah).
+            var compassPanel = MakeBox(hudPanel.transform, "Compass",
+                NavyPanel, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(0f, -28f), new Vector2(640f, 56f));
+            compassPanel.raycastTarget = false;
+            compassTicks = new List<Image>();
+            for (int i = 0; i < 24; i++)
+            {
+                bool major = i % 6 == 0;
+                compassTicks.Add(MakeBox(compassPanel.transform, "Tick",
+                    TextSoft, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                    Vector2.zero,
+                    new Vector2(3f, major ? 20f : 12f)));
+            }
+            compassLetters = new Text[4];
+            string[] letters = { "U", "T", "S", "B" };
+            for (int i = 0; i < 4; i++)
+                compassLetters[i] = MakeText(compassPanel.transform,
+                    letters[i], 36, Color.white,
+                    new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                    new Vector2(-30f, -26f), new Vector2(30f, 26f),
+                    TextAnchor.MiddleCenter, true);
+            compassMonsterMark = MakeBox(compassPanel.transform,
+                "MonsterMark", MonsterOrange, new Vector2(0.5f, 0f),
+                new Vector2(0.5f, 0.5f), Vector2.zero,
+                new Vector2(30f, 30f), HudSprites.Diamond);
+            compassBossMark = MakeBox(compassPanel.transform, "BossMark",
+                BossPurple, new Vector2(0.5f, 0f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(42f, 42f), HudSprites.Diamond);
+            compassOpponentMark = MakeBox(compassPanel.transform,
+                "OpponentMark", AimRed, new Vector2(0.5f, 0f),
+                new Vector2(0.5f, 0.5f), Vector2.zero,
+                new Vector2(32f, 28f), HudSprites.Triangle);
+            // Tanda tengah kompas.
+            MakeBox(compassPanel.transform, "CenterTick", KillYellow,
+                new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                Vector2.zero, new Vector2(5f, 18f));
+
+            // Bar HP lawan/kawan di bawah kompas + nama.
+            var oppPanel = MakeBox(hudPanel.transform, "PartnerOpponentHp",
+                NavyPanel, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                new Vector2(0f, -96f), new Vector2(520f, 72f));
+            opponentHpBg = oppPanel;
+            opponentNameText = MakeText(oppPanel.transform, "LAWAN", 34,
+                Color.white, new Vector2(0f, 0.48f), Vector2.one,
+                Vector2.zero, Vector2.zero, TextAnchor.MiddleCenter, true);
+            var oppBarBg = MakeBox(oppPanel.transform, "BarBg", NavySolid,
+                new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(0f, 10f), new Vector2(480f, 26f));
+            opponentHpFill = MakeBox(oppBarBg.transform, "Fill", AimRed,
+                Vector2.zero, Vector2.zero, new Vector2(3f, 3f),
+                new Vector2(474f, 20f));
+            opponentHpFill.type = Image.Type.Filled;
+            opponentHpFill.fillMethod = Image.FillMethod.Horizontal;
+            var oppFillRt = opponentHpFill.GetComponent<RectTransform>();
+            oppFillRt.anchorMin = Vector2.zero;
+            oppFillRt.anchorMax = Vector2.one;
+            oppFillRt.offsetMin = new Vector2(3f, 3f);
+            oppFillRt.offsetMax = new Vector2(-3f, -3f);
+            opponentHpBg.gameObject.SetActive(false);
+
+            // Skor/wave panel kiri atas; wave paling menonjol.
+            var scorePanel = MakeBox(hudPanel.transform, "ScorePanel",
+                NavyPanel, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(40f, -32f), new Vector2(360f, 120f));
+            waveText = MakeText(scorePanel.transform, "WAVE 1", 48,
+                Color.white, new Vector2(0f, 0.48f), Vector2.one,
+                new Vector2(24f, 0f), new Vector2(-12f, 0f),
+                TextAnchor.MiddleLeft, true);
+            scoreText = MakeText(scorePanel.transform, "Skor 0", 36,
+                TextSoft, Vector2.zero, new Vector2(1f, 0.5f),
+                new Vector2(24f, 0f), new Vector2(-12f, 0f),
+                TextAnchor.MiddleLeft, true);
+
+            // Kill feed rata kanan di bawah jeda, maks 3 baris.
+            var feedPanel = MakeBox(hudPanel.transform, "KillFeedPanel",
+                NavyPanel, new Vector2(1f, 1f), new Vector2(1f, 1f),
+                new Vector2(-40f, -150f), new Vector2(520f, 132f));
+            killFeedPanel = feedPanel.gameObject;
+            killFeedText = MakeText(feedPanel.transform, "", 32,
+                Color.white, Vector2.zero, Vector2.one,
+                new Vector2(16f, 8f), new Vector2(-20f, -8f),
+                TextAnchor.UpperRight, true);
+            killFeedPanel.SetActive(false);
+
+            // Banner wave/ronde di 68% tinggi: di atas crosshair.
+            var banner = MakeBox(hudPanel.transform, "Banner", NavyPanel,
+                new Vector2(0.5f, 0.68f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(1180f, 112f));
+            bannerPanel = banner.gameObject;
+            messageText = MakeText(banner.transform, "", 72,
+                Color.white, Vector2.zero, Vector2.one,
+                new Vector2(24f, 0f), new Vector2(-24f, 0f),
+                TextAnchor.MiddleCenter, true);
+            messageText.resizeTextForBestFit = true;
+            messageText.resizeTextMinSize = 30;
+            messageText.resizeTextMaxSize = 72;
+            bannerPanel.SetActive(false);
+            var status = MakeBox(hudPanel.transform, "Status", NavyPanel,
+                new Vector2(0.5f, 0.585f), new Vector2(0.5f, 0.5f),
+                Vector2.zero, new Vector2(980f, 58f));
+            statusPanel = status.gameObject;
+            statusText = MakeText(status.transform, "", 32, TextSoft,
+                Vector2.zero, Vector2.one,
+                new Vector2(20f, 0f), new Vector2(-20f, 0f),
+                TextAnchor.MiddleCenter, true);
+            statusPanel.SetActive(false);
+
+            // Bar HP tengah bawah 560x34 + ikon hati + angka.
+            MakeBox(hudPanel.transform, "Heart", HpRed,
+                new Vector2(0.5f, 0f), new Vector2(1f, 0.5f),
+                new Vector2(-296f, 61f), new Vector2(44f, 44f),
+                HudSprites.Heart);
+            var hpBg = MakeBox(hudPanel.transform, "HpBg", NavyPanel,
+                new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(0f, 44f), new Vector2(560f, 34f));
+            hpFill = MakeBox(hpBg.transform, "HpFill", HpGreen,
+                Vector2.zero, Vector2.zero, new Vector2(3f, 3f),
+                new Vector2(554f, 28f));
+            hpFill.type = Image.Type.Filled;
+            hpFill.fillMethod = Image.FillMethod.Horizontal;
+            var hpRt = hpFill.GetComponent<RectTransform>();
+            hpRt.anchorMin = Vector2.zero; hpRt.anchorMax = Vector2.one;
+            hpRt.offsetMin = new Vector2(3f, 3f);
+            hpRt.offsetMax = new Vector2(-3f, -3f);
+            hpNumberText = MakeText(hudPanel.transform, "100", 40,
+                Color.white, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+                new Vector2(292f, 34f), new Vector2(392f, 88f),
+                TextAnchor.MiddleLeft, true);
+
+            // Amunisi 84 bold di atas TEMBAK + nama senjata.
+            ammoText = MakeText(hudPanel.transform, "12", 84, Color.white,
+                new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(-560f, 348f), new Vector2(-90f, 452f),
+                TextAnchor.MiddleRight, true);
+            weaponText = MakeText(hudPanel.transform, "Pistol", 32,
+                TextSoft, new Vector2(1f, 0f), new Vector2(1f, 0f),
+                new Vector2(-560f, 452f), new Vector2(-90f, 500f),
+                TextAnchor.MiddleRight, true);
+
+            // Slot senjata kiri bawah 240x130.
+            slot1Img = MakeSlot(0, 40f, out slot1Text, out slot1Ammo,
+                out slot1Border);
+            slot2Img = MakeSlot(1, 300f, out slot2Text, out slot2Ammo,
+                out slot2Border);
+
+            // Zona jempol kanan: TEMBAK 230, RELOAD 130 gelinding jempol.
+            fireButton = MakeRoundButton(hudPanel.transform, "TEMBAK",
+                HudSprites.Aim, Teal, new Vector2(1f, 0f),
+                new Vector2(-190f, 200f), 230f, 250f, Shoot, 32,
+                out fireFill, out fireIcon);
+            reloadButton = MakeRoundButton(hudPanel.transform, "RELOAD",
+                HudSprites.Reload, NavyButton, new Vector2(1f, 0f),
+                new Vector2(-430f, 330f), 130f, 150f, StartReload, 30,
+                out reloadFill, out reloadIcon);
+            MakeRoundButton(hudPanel.transform, "", HudSprites.Pause,
+                NavyButton, new Vector2(1f, 1f),
+                new Vector2(-88f, -80f), 96f, 110f, PauseGame, 30,
+                out _, out _);
             reviveButton = MakeButton(hudPanel.transform, "REVIVE KAWAN!",
-                new Color(0.1f, 0.65f, 0.25f, 0.95f),
-                new Vector2(0.5f, 0.32f), new Vector2(0.5f, 0.32f),
-                new Vector2(-190, -45), new Vector2(190, 45), RevivePartner, 32);
+                Teal, new Vector2(0.5f, 0.30f), new Vector2(0.5f, 0.30f),
+                new Vector2(-280f, -60f), new Vector2(280f, 60f),
+                RevivePartner, 40);
             reviveButton.gameObject.SetActive(false);
-            cancelButton = MakeButton(hudPanel.transform, "BATAL / KEMBALI KE MENU",
-                new Color(0.7f, 0.2f, 0.15f, 0.95f),
-                new Vector2(0.5f, 0.32f), new Vector2(0.5f, 0.32f),
-                new Vector2(-230, -45), new Vector2(230, 45), ShowMenu, 30);
+            cancelButton = MakeButton(hudPanel.transform,
+                "BATAL / KEMBALI KE MENU",
+                new Color32(150, 45, 38, 230),
+                new Vector2(0.5f, 0.30f), new Vector2(0.5f, 0.30f),
+                new Vector2(-330f, -60f), new Vector2(330f, 60f),
+                ShowMenu, 36);
             cancelButton.gameObject.SetActive(false);
 
-            // --- MENU ---
-            menuPanel = MakePanel("Menu", new Color(0.03f, 0.08f, 0.14f, 0.88f));
-            MakeText(menuPanel.transform, "UKKAZU MONSTER HUNTER AR", 52,
-                new Color(1f, 0.75f, 0.2f),
-                new Vector2(0.05f, 0.85f), new Vector2(0.95f, 0.98f),
-                Vector2.zero, Vector2.zero);
+            // --- MENU UTAMA landscape: judul kiri, mode kanan ---
+            menuPanel = MakePanel("Menu",
+                new Color32(10, 25, 40, 140));
+            MakeText(menuPanel.transform, "UKKAZU\nMONST AR", 96,
+                Color.white, new Vector2(0f, 0.52f), new Vector2(0.52f, 0.96f),
+                new Vector2(80f, 0f), Vector2.zero,
+                TextAnchor.MiddleLeft, true);
             MakeText(menuPanel.transform,
                 "Monster muncul di ruanganmu lewat kamera HP.\n" +
-                "Arahkan crosshair, tekan TEMBAK. Perhatikan sekelilingmu!",
-                27, Color.white,
-                new Vector2(0.15f, 0.75f), new Vector2(0.85f, 0.85f),
-                Vector2.zero, Vector2.zero);
-            float y = 0.72f;
-            void MenuBtn(string label, Color c, Action a)
+                "Arahkan bidikan, tekan TEMBAK.\n" +
+                "Perhatikan sekelilingmu!",
+                34, TextSoft, new Vector2(0f, 0.30f),
+                new Vector2(0.52f, 0.52f), new Vector2(80f, 0f),
+                Vector2.zero, TextAnchor.MiddleLeft);
+            float menuTop = -92f;
+            void MenuBtn(string label, string sub, bool primary, Action a)
             {
-                MakeButton(menuPanel.transform, label, c,
-                    new Vector2(0.28f, y - 0.068f), new Vector2(0.72f, y),
-                    Vector2.zero, Vector2.zero, a, 30);
-                y -= 0.082f;
+                MakeButton(menuPanel.transform, label,
+                    primary ? Teal : NavyPanel,
+                    new Vector2(1f, 1f), new Vector2(1f, 1f),
+                    new Vector2(-640f, menuTop - 110f),
+                    new Vector2(-80f, menuTop), a, 38, sub);
+                menuTop -= 138f;
             }
-            MenuBtn("MAIN SENDIRI", new Color(0.85f, 0.45f, 0.1f), () => StartGame(GameMode.Single));
-            MenuBtn("HOST CO-OP (2 HP)", new Color(0.1f, 0.55f, 0.3f), () => StartGame(GameMode.CoopHost));
-            MenuBtn("JOIN CO-OP", new Color(0.1f, 0.4f, 0.65f), () => StartGame(GameMode.CoopClient));
-            MenuBtn("HOST VERSUS (2 HP)", new Color(0.6f, 0.15f, 0.45f), () => StartGame(GameMode.VersusHost));
-            MenuBtn("JOIN VERSUS", new Color(0.45f, 0.2f, 0.6f), () => StartGame(GameMode.VersusClient));
+            MenuBtn("MAIN SENDIRI", "Lawan monster berombak", true,
+                () => StartGame(GameMode.Single));
+            MenuBtn("BUAT RUANGAN CO-OP", "Berdua lawan monster", false,
+                () => StartGame(GameMode.CoopHost));
+            MenuBtn("GABUNG CO-OP", "Masuk ruangan kawan", false,
+                () => StartGame(GameMode.CoopClient));
+            MenuBtn("BUAT RUANGAN PVP", "Tembak-tembakan antar pemain", false,
+                () => StartGame(GameMode.VersusHost));
+            MenuBtn("GABUNG PVP", "Masuk ruangan lawan", false,
+                () => StartGame(GameMode.VersusClient));
 
-            // input IP opsional untuk join
+            // Kolom IP host untuk gabung (kosong = cari otomatis).
             var ipGo = new GameObject("IpInput");
             ipGo.transform.SetParent(menuPanel.transform, false);
             var ipImg = ipGo.AddComponent<Image>();
-            ipImg.color = new Color(1f, 1f, 1f, 0.92f);
+            ipImg.color = new Color(1f, 1f, 1f, 0.94f);
+            AddOutline(ipImg, 2f);
             ipInput = ipGo.AddComponent<InputField>();
             ipInput.targetGraphic = ipImg;
             var ipRt = ipGo.GetComponent<RectTransform>();
-            ipRt.anchorMin = new Vector2(0.28f, y - 0.06f);
-            ipRt.anchorMax = new Vector2(0.72f, y);
-            ipRt.offsetMin = Vector2.zero; ipRt.offsetMax = Vector2.zero;
-            var ipText = MakeText(ipGo.transform, "", 28, Color.black,
-                Vector2.zero, Vector2.one, new Vector2(14, 0), new Vector2(-14, 0),
-                TextAnchor.MiddleLeft);
-            ipText.raycastTarget = false;
+            ipRt.anchorMin = new Vector2(1f, 1f);
+            ipRt.anchorMax = new Vector2(1f, 1f);
+            ipRt.offsetMin = new Vector2(-640f, menuTop - 100f);
+            ipRt.offsetMax = new Vector2(-80f, menuTop);
+            var ipText = MakeText(ipGo.transform, "", 38, NavySolid,
+                Vector2.zero, Vector2.one, new Vector2(24f, 0f),
+                new Vector2(-24f, 0f), TextAnchor.MiddleLeft, true);
+            ipText.GetComponent<Outline>().enabled = false;
             var ipPlaceholder = MakeText(ipGo.transform,
-                "IP host (kosongkan = cari otomatis di Wi-Fi sama)", 24,
-                new Color(0.35f, 0.35f, 0.35f),
-                Vector2.zero, Vector2.one, new Vector2(14, 0), new Vector2(-14, 0),
-                TextAnchor.MiddleLeft);
+                "IP host (kosong = cari otomatis)", 32, GreyBlue,
+                Vector2.zero, Vector2.one, new Vector2(24f, 0f),
+                new Vector2(-24f, 0f), TextAnchor.MiddleLeft);
+            ipPlaceholder.GetComponent<Outline>().enabled = false;
             ipInput.textComponent = ipText;
             ipInput.placeholder = ipPlaceholder;
             ipInput.contentType = InputField.ContentType.Standard;
-            y -= 0.075f;
 
-            menuInfoText = MakeText(menuPanel.transform, "", 25,
-                new Color(0.75f, 0.9f, 1f),
-                new Vector2(0.15f, 0.015f), new Vector2(0.85f, y),
+            menuInfoText = MakeText(menuPanel.transform, "", 30, TextSoft,
+                new Vector2(0f, 0f), new Vector2(0.55f, 0.30f),
+                new Vector2(80f, 36f), new Vector2(-20f, 0f),
+                TextAnchor.LowerLeft);
+
+            // --- JEDA: panel tengah, kamera tetap hidup di belakang ---
+            pausePanel = MakePanel("Pause",
+                new Color32(10, 25, 40, 140));
+            var pauseCard = MakeBox(pausePanel.transform, "Card",
+                new Color32(10, 25, 40, 184), new Vector2(0.5f, 0.5f),
+                new Vector2(0.5f, 0.5f), Vector2.zero,
+                new Vector2(760f, 700f));
+            pauseCard.raycastTarget = true;
+            MakeText(pauseCard.transform, "JEDA", 72, Color.white,
+                new Vector2(0f, 0.82f), Vector2.one, Vector2.zero,
+                Vector2.zero, TextAnchor.MiddleCenter, true);
+            pauseInfoText = MakeText(pauseCard.transform, "", 32, TextSoft,
+                new Vector2(0f, 0.73f), new Vector2(1f, 0.82f),
                 Vector2.zero, Vector2.zero);
+            MakeButton(pauseCard.transform, "LANJUTKAN", Teal,
+                new Vector2(0f, 1f), new Vector2(1f, 1f),
+                new Vector2(80f, -330f), new Vector2(-80f, -210f),
+                ResumeGame, 40);
+            MakeButton(pauseCard.transform, "ULANGI", NavyPanel,
+                new Vector2(0f, 1f), new Vector2(1f, 1f),
+                new Vector2(80f, -468f), new Vector2(-80f, -358f),
+                () => StartGame(Mode), 38);
+            MakeButton(pauseCard.transform, "SUARA: NYALA/MATI", NavyPanel,
+                new Vector2(0f, 1f), new Vector2(1f, 1f),
+                new Vector2(80f, -596f), new Vector2(-80f, -496f),
+                () =>
+                {
+                    soundOn = !soundOn;
+                    ShowMessage(soundOn ? "Suara nyala" : "Suara mati");
+                }, 34);
+            MakeButton(pauseCard.transform, "KELUAR KE MENU",
+                new Color32(150, 45, 38, 200),
+                new Vector2(0f, 0f), new Vector2(1f, 0f),
+                new Vector2(80f, 36f), new Vector2(-80f, 146f),
+                ShowMenu, 38);
 
-            // --- PAUSE ---
-            pausePanel = MakePanel("Pause", new Color(0f, 0f, 0f, 0.75f));
-            MakeText(pausePanel.transform, "JEDA", 56, Color.white,
-                new Vector2(0.1f, 0.68f), new Vector2(0.9f, 0.8f), Vector2.zero, Vector2.zero);
-            MakeButton(pausePanel.transform, "LANJUT", new Color(0.1f, 0.55f, 0.3f),
-                new Vector2(0.34f, 0.54f), new Vector2(0.66f, 0.62f),
-                Vector2.zero, Vector2.zero, ResumeGame, 34);
-            MakeButton(pausePanel.transform, "SUARA: NYALA/MATI", new Color(0.3f, 0.3f, 0.3f),
-                new Vector2(0.34f, 0.43f), new Vector2(0.66f, 0.51f),
+            // --- GAME OVER / MENANG ---
+            overPanel = MakePanel("GameOver",
+                new Color32(10, 25, 40, 140));
+            var overCard = MakeBox(overPanel.transform, "Card",
+                new Color32(10, 25, 40, 184), new Vector2(0.5f, 0.5f),
+                new Vector2(0.5f, 0.5f), Vector2.zero,
+                new Vector2(1040f, 760f));
+            overCard.raycastTarget = true;
+            overText = MakeText(overCard.transform, "", 64, Color.white,
+                new Vector2(0.05f, 0.42f), new Vector2(0.95f, 0.96f),
                 Vector2.zero, Vector2.zero,
-                () => { soundOn = !soundOn; ShowMessage(soundOn ? "Suara nyala" : "Suara mati"); }, 30);
-            MakeButton(pausePanel.transform, "KELUAR KE MENU", new Color(0.7f, 0.2f, 0.15f),
-                new Vector2(0.34f, 0.32f), new Vector2(0.66f, 0.4f),
-                Vector2.zero, Vector2.zero, ShowMenu, 34);
-
-            // --- GAME OVER ---
-            overPanel = MakePanel("GameOver", new Color(0.1f, 0.02f, 0.02f, 0.88f));
-            overText = MakeText(overPanel.transform, "", 42, Color.white,
-                new Vector2(0.07f, 0.5f), new Vector2(0.93f, 0.85f),
-                Vector2.zero, Vector2.zero);
-            MakeButton(overPanel.transform, "MAIN LAGI", new Color(0.85f, 0.45f, 0.1f),
-                new Vector2(0.34f, 0.36f), new Vector2(0.66f, 0.45f),
-                Vector2.zero, Vector2.zero, () => StartGame(Mode), 36);
-            MakeButton(overPanel.transform, "MENU", new Color(0.3f, 0.3f, 0.3f),
-                new Vector2(0.34f, 0.25f), new Vector2(0.66f, 0.34f),
-                Vector2.zero, Vector2.zero, ShowMenu, 36);
+                TextAnchor.MiddleCenter, true);
+            overText.resizeTextForBestFit = true;
+            overText.resizeTextMinSize = 36;
+            overText.resizeTextMaxSize = 64;
+            MakeButton(overCard.transform, "MAIN LAGI", Teal,
+                new Vector2(0f, 0f), new Vector2(1f, 0f),
+                new Vector2(180f, 196f), new Vector2(-180f, 316f),
+                () => StartGame(Mode), 42);
+            MakeButton(overCard.transform, "MENU", NavyPanel,
+                new Vector2(0f, 0f), new Vector2(1f, 0f),
+                new Vector2(180f, 56f), new Vector2(-180f, 168f),
+                ShowMenu, 40);
         }
 
         void SetMenuInfo(string s)
@@ -1029,6 +1399,8 @@ namespace UkkazuMonsterAR
         void ShowMessage(string s, float seconds = 2.2f)
         {
             if (messageText != null) messageText.text = s;
+            if (bannerPanel != null)
+                bannerPanel.SetActive(!string.IsNullOrEmpty(s));
             statusTimer = seconds;
         }
 
@@ -1038,45 +1410,66 @@ namespace UkkazuMonsterAR
             scoreText.text = IsVersus
                 ? $"Kamu {versusWins} - {opponentWins} Lawan"
                 : "Skor " + score + "   Kill " + kills;
-            waveText.text = IsVersus ? "Versus - ronde " + VersusRound
-                : "Wave " + Mathf.Max(1, wave);
+            waveText.text = IsVersus ? "RONDE " + VersusRound
+                : "WAVE " + Mathf.Max(1, wave);
             hpFill.fillAmount = Mathf.Clamp01(playerHp / 100f);
-            hpFill.color = playerHp > 55f
-                ? new Color(0.25f, 0.9f, 0.35f)
-                : playerHp > 28f
-                    ? new Color(0.95f, 0.8f, 0.2f)
-                    : new Color(0.95f, 0.3f, 0.2f);
+            hpFill.color = playerHp >= 50f ? HpGreen
+                : playerHp >= 25f ? HpYellow : HpRed;
             if (hpNumberText != null)
                 hpNumberText.text = Mathf.Max(0, Mathf.CeilToInt(playerHp)) + "";
             ammoText.text = reloading ? "..."
-                : ammo[weapon] + "<size=30> / " + magSize[weapon] + "</size>";
+                : ammo[weapon] + "<size=48> / " + magSize[weapon] + "</size>";
+            ammoText.color = ammo[weapon] <= 0 ? HpRed
+                : ammo[weapon] <= Mathf.Max(2, magSize[weapon] / 4)
+                    ? HpYellow : Color.white;
             if (weaponText != null)
                 weaponText.text = reloading ? "Reload..."
                     : weapon == 0 ? "Pistol - Semi" : "Shotgun - Pump";
+            if (slot1Ammo != null)
+                slot1Ammo.text = ammo[0] + " / " + magSize[0];
+            if (slot2Ammo != null)
+                slot2Ammo.text = ammo[1] + " / " + magSize[1];
             if (slot1Img != null)
-                slot1Img.color = weapon == 0
-                    ? new Color(0.9f, 0.65f, 0.1f, 0.65f)
-                    : new Color(0f, 0f, 0f, 0.45f);
+            {
+                slot1Img.color = weapon == 0 ? Teal : NavyButton;
+                slot1Border.effectColor =
+                    weapon == 0 ? Color.white : GreyBlue;
+            }
             if (slot2Img != null)
-                slot2Img.color = weapon == 1
-                    ? new Color(0.9f, 0.65f, 0.1f, 0.65f)
-                    : new Color(0f, 0f, 0f, 0.45f);
-            reviveButton.gameObject.SetActive(IsCoop && partnerDowned && !downed && Playing);
-            if (Playing && IsCoop)
-                statusText.text = partnerDowned
-                    ? "Kawan TUMBANG - revive sebelum terlambat!"
-                    : "HP kawan: " + Mathf.CeilToInt(partnerHpValue);
-            else if (Playing && IsVersus)
-                statusText.text = "HP lawan: " +
-                    Mathf.Max(0, Mathf.CeilToInt(opponentHp));
+            {
+                slot2Img.color = weapon == 1 ? Teal : NavyButton;
+                slot2Border.effectColor =
+                    weapon == 1 ? Color.white : GreyBlue;
+            }
+            if (fireFill != null)
+                fireFill.color = ammo[weapon] <= 0 || reloading
+                    ? new Color32(91, 113, 131, 153) : Teal;
+            reviveButton.gameObject.SetActive(
+                IsCoop && partnerDowned && !downed && Playing);
             if (opponentHpBg != null)
             {
-                opponentHpBg.gameObject.SetActive(Playing && IsVersus);
-                if (opponentHpFill != null)
+                bool showPartner = Playing && (IsVersus || IsCoop);
+                opponentHpBg.gameObject.SetActive(showPartner);
+                if (showPartner)
+                {
+                    float shown = IsVersus ? opponentHp : partnerHpValue;
+                    opponentNameText.text = IsVersus
+                        ? "LAWAN  " + Mathf.Max(0, Mathf.CeilToInt(shown))
+                        : "KAWAN  " + Mathf.Max(0, Mathf.CeilToInt(shown));
                     opponentHpFill.fillAmount =
-                        Mathf.Clamp01(opponentHp / 100f);
+                        Mathf.Clamp01(shown / 100f);
+                    opponentHpFill.color = IsVersus
+                        ? AimRed : new Color32(46, 230, 200, 255);
+                }
             }
+            if (Playing && IsCoop && partnerDowned)
+                statusText.text = "Kawan TUMBANG - revive sebelum terlambat!";
+            else if (Playing && !waitingForPeer &&
+                     statusText != null &&
+                     statusText.text.StartsWith("Kawan TUMBANG"))
+                statusText.text = "";
         }
+
 
         // ================= ALUR GAME =================
         void BackToMenuWithInfo(string info)
@@ -1221,6 +1614,10 @@ namespace UkkazuMonsterAR
         void PauseGame()
         {
             if (!Playing) return;
+            if (pauseInfoText != null)
+                pauseInfoText.text = IsVersus
+                    ? $"Ronde {VersusRound}   Skor {versusWins} - {opponentWins}"
+                    : $"Skor {score}   Wave {Mathf.Max(1, wave)}   Kill {kills}";
             pausePanel.SetActive(true);
             if (Mode == GameMode.Single) Time.timeScale = 0f;
             else ShowMessage("Multiplayer tetap berjalan saat jeda!", 2.5f);
@@ -1546,17 +1943,32 @@ namespace UkkazuMonsterAR
         void ShowHitmarker(bool kill)
         {
             hitmarkerKill = kill;
-            hitmarkerTimer = kill ? 0.35f : 0.18f;
-            if (hitmarkerText != null)
-                hitmarkerText.color = kill
-                    ? new Color(1f, 0.25f, 0.2f, 1f)
-                    : new Color(1f, 1f, 1f, 1f);
+            hitmarkerTimer = kill ? 0.35f : 0.25f;
+            if (hitmarkerGroup != null)
+            {
+                hitmarkerGroup.gameObject.SetActive(true);
+                hitmarkerGroup.localScale = Vector3.one * 1.3f;
+                var c = kill ? KillYellow : Color.white;
+                foreach (var part in hitmarkerParts) part.color = c;
+                if (hitmarkerRing != null)
+                {
+                    hitmarkerRing.gameObject.SetActive(kill);
+                    hitmarkerRing.color = KillYellow;
+                    hitmarkerRing.GetComponent<RectTransform>().sizeDelta =
+                        new Vector2(60f, 60f);
+                }
+            }
         }
 
         void ShowKillFeed(string label)
         {
-            killFeedTimer = 2.6f;
-            if (killFeedText != null) killFeedText.text = label;
+            killFeedTimer = 4f;
+            killFeedLines.Insert(0, label);
+            while (killFeedLines.Count > 3)
+                killFeedLines.RemoveAt(killFeedLines.Count - 1);
+            if (killFeedText != null)
+                killFeedText.text = string.Join("\n", killFeedLines);
+            if (killFeedPanel != null) killFeedPanel.SetActive(true);
         }
 
         void SpawnPopup(Vector3 pos, string label, Color color, float size)
@@ -1871,8 +2283,7 @@ namespace UkkazuMonsterAR
             playerHp -= dmg;
             Play(hurtClip);
             if (soundOn) Handheld.Vibrate();
-            damageFlash.color = new Color(1f, 0f, 0f,
-                IsVersus ? 0.5f : 0.38f);
+            damageFlash.color = new Color32(192, 57, 43, 115);
             if (fromAngleDeg.HasValue)
             {
                 hurtDirAngle = fromAngleDeg.Value;
@@ -2017,58 +2428,84 @@ namespace UkkazuMonsterAR
         }
 
         // ================= UPDATE =================
-        // Kompas arah + crosshair memerah/menyempit saat membidik monster.
+        // Kompas U/T/S/B + penanda beda bentuk; crosshair memerah dan
+        // menyusut 56->44 saat membidik monster/lawan.
+        void PlaceCompassMark(Image mark, float relDeg, bool show)
+        {
+            if (mark == null) return;
+            mark.gameObject.SetActive(show);
+            if (!show) return;
+            float x = Mathf.Clamp(relDeg / 90f, -1f, 1f) * 300f;
+            var rt = mark.GetComponent<RectTransform>();
+            rt.anchoredPosition = new Vector2(x, 10f);
+            var c = mark.color;
+            c.a = Mathf.Abs(relDeg) > 90f ? 0.35f : 1f;
+            mark.color = c;
+        }
+
         void UpdateCompassAndCrosshair()
         {
-            if (compassText != null && PlayerCamera != null)
+            if (PlayerCamera == null) return;
+            float yawDeg = PlayerCamera.transform.eulerAngles.y;
+            if (compassTicks != null)
             {
-                float yawDeg = PlayerCamera.transform.eulerAngles.y;
-                string[] dirs = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
-                int idx = Mathf.RoundToInt(yawDeg / 45f) % 8;
-                string label = dirs[idx] + "  " +
-                    Mathf.RoundToInt(yawDeg) + "\u00B0";
-                // Penanda monster terdekat relatif arah hadap.
-                Monster nearest = null;
-                float bestDist = float.MaxValue;
-                foreach (var m in monsters.Values)
+                for (int i = 0; i < compassTicks.Count; i++)
                 {
-                    float d = Vector3.Distance(
-                        PlayerCamera.transform.position, m.transform.position);
-                    if (d < bestDist) { bestDist = d; nearest = m; }
+                    float rel = Mathf.DeltaAngle(yawDeg, i * 15f);
+                    var tick = compassTicks[i];
+                    bool show = Mathf.Abs(rel) <= 92f;
+                    tick.gameObject.SetActive(show);
+                    if (show)
+                        tick.GetComponent<RectTransform>().anchoredPosition =
+                            new Vector2(rel / 90f * 300f, 0f);
                 }
-                if (IsVersus && opponentAvatar != null && Playing)
+                for (int i = 0; i < 4; i++)
                 {
-                    Vector3 to = opponentAvatar.transform.position -
-                        PlayerCamera.transform.position;
-                    float bearing = Mathf.Atan2(to.x, to.z) *
-                        Mathf.Rad2Deg;
-                    float rel = Mathf.DeltaAngle(yawDeg, bearing);
-                    string arrow = Mathf.Abs(rel) < 18f ? "\u25B2"
-                        : rel > 0f ? "\u25B6" : "\u25C0";
-                    label += "   " + arrow + " LAWAN " +
-                        Mathf.RoundToInt(to.magnitude) + "m";
+                    float rel = Mathf.DeltaAngle(yawDeg, i * 90f);
+                    var letter = compassLetters[i];
+                    bool show = Mathf.Abs(rel) <= 92f;
+                    letter.gameObject.SetActive(show);
+                    if (show)
+                    {
+                        var rt = letter.rectTransform;
+                        rt.anchoredPosition =
+                            new Vector2(rel / 90f * 300f, 4f);
+                    }
                 }
-                else if (nearest != null && Playing)
-                {
-                    Vector3 to = nearest.transform.position -
-                        PlayerCamera.transform.position;
-                    float bearing = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
-                    float rel = Mathf.DeltaAngle(yawDeg, bearing);
-                    string arrow = Mathf.Abs(rel) < 18f ? "\u25B2"
-                        : rel > 0f ? "\u25B6" : "\u25C0";
-                    label += "   " + arrow + " " +
-                        (nearest.type == MonsterType.Boss ? "BOSS " : "") +
-                        Mathf.RoundToInt(bestDist) + "m";
-                }
-                compassText.text = label;
             }
-            if (crosshairRing != null && PlayerCamera != null)
+            Monster nearest = null, boss = null;
+            float bestDist = float.MaxValue;
+            foreach (var m in monsters.Values)
+            {
+                float d = Vector3.Distance(
+                    PlayerCamera.transform.position, m.transform.position);
+                if (m.type == MonsterType.Boss) boss = m;
+                else if (d < bestDist) { bestDist = d; nearest = m; }
+            }
+            float BearingOf(Vector3 pos)
+            {
+                Vector3 to = pos - PlayerCamera.transform.position;
+                return Mathf.DeltaAngle(yawDeg,
+                    Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg);
+            }
+            PlaceCompassMark(compassMonsterMark,
+                nearest != null ? BearingOf(nearest.transform.position) : 0f,
+                Playing && !IsVersus && nearest != null);
+            PlaceCompassMark(compassBossMark,
+                boss != null ? BearingOf(boss.transform.position) : 0f,
+                Playing && !IsVersus && boss != null);
+            PlaceCompassMark(compassOpponentMark,
+                opponentAvatar != null
+                    ? BearingOf(opponentAvatar.transform.position) : 0f,
+                Playing && IsVersus && opponentAvatar != null);
+
+            if (crosshairRing != null)
             {
                 bool aiming = false;
+                Ray ray = PlayerCamera.ViewportPointToRay(
+                    new Vector3(0.5f, 0.5f, 0f));
                 if (Playing && IsVersus && opponentAvatar != null)
                 {
-                    Ray ray = PlayerCamera.ViewportPointToRay(
-                        new Vector3(0.5f, 0.5f, 0f));
                     Vector3 center = opponentAvatar.transform.position +
                         Vector3.up * 0.35f;
                     aiming = Vector3.Angle(ray.direction,
@@ -2076,8 +2513,6 @@ namespace UkkazuMonsterAR
                 }
                 else if (Playing && !IsVersus)
                 {
-                    Ray ray = PlayerCamera.ViewportPointToRay(
-                        new Vector3(0.5f, 0.5f, 0f));
                     foreach (var m in monsters.Values)
                     {
                         Vector3 center = m.transform.position +
@@ -2087,67 +2522,91 @@ namespace UkkazuMonsterAR
                         { aiming = true; break; }
                     }
                 }
-                var target = aiming
-                    ? new Color(1f, 0.3f, 0.25f, 0.95f)
-                    : new Color(1f, 1f, 1f, 0.85f);
-                crosshairRing.color = Color.Lerp(crosshairRing.color,
-                    target, 12f * Time.deltaTime);
+                var target = aiming ? AimRed : Color.white;
+                var current = Color.Lerp(crosshairRing.color, target,
+                    14f * Time.deltaTime);
+                foreach (var part in crosshairParts) part.color = current;
                 var rt = crosshairRing.GetComponent<RectTransform>();
                 float size = Mathf.Lerp(rt.sizeDelta.x,
-                    aiming ? 62f : 84f, 12f * Time.deltaTime);
+                    aiming ? 44f : 56f, 14f * Time.deltaTime);
                 rt.sizeDelta = new Vector2(size, size);
-                if (crosshairText != null)
-                    crosshairText.color = crosshairRing.color;
             }
         }
 
         void Update()
         {
+            ApplySafeArea();
             UpdateLook();
             UpdateWebcamQuad();
             UpdateCompassAndCrosshair();
-            if (hitmarkerTimer > 0f)
+            if (hitmarkerTimer > 0f && hitmarkerGroup != null)
             {
                 hitmarkerTimer -= Time.deltaTime;
-                if (hitmarkerText != null)
+                float total = hitmarkerKill ? 0.35f : 0.25f;
+                float t = 1f - Mathf.Clamp01(hitmarkerTimer / total);
+                hitmarkerGroup.localScale =
+                    Vector3.one * Mathf.Lerp(1.3f, 1f,
+                        Mathf.Clamp01(t / 0.28f));
+                var c = hitmarkerKill ? KillYellow : Color.white;
+                c.a = Mathf.Clamp01(hitmarkerTimer / total);
+                foreach (var part in hitmarkerParts) part.color = c;
+                if (hitmarkerKill && hitmarkerRing != null)
                 {
-                    var c = hitmarkerText.color;
-                    c.a = Mathf.Clamp01(hitmarkerTimer / 0.18f);
-                    hitmarkerText.color = c;
+                    float d = Mathf.Lerp(60f, 110f, t);
+                    hitmarkerRing.GetComponent<RectTransform>().sizeDelta =
+                        new Vector2(d, d);
+                    var rc = KillYellow; rc.a = c.a;
+                    hitmarkerRing.color = rc;
                 }
+                if (hitmarkerTimer <= 0f)
+                    hitmarkerGroup.gameObject.SetActive(false);
             }
             if (killFeedTimer > 0f)
             {
                 killFeedTimer -= Time.deltaTime;
-                if (killFeedTimer <= 0f && killFeedText != null)
-                    killFeedText.text = "";
+                if (killFeedTimer <= 0f)
+                {
+                    killFeedLines.Clear();
+                    if (killFeedText != null) killFeedText.text = "";
+                    if (killFeedPanel != null)
+                        killFeedPanel.SetActive(false);
+                }
             }
             if (statusTimer > 0f)
             {
                 statusTimer -= Time.deltaTime;
-                if (statusTimer <= 0f && messageText != null) messageText.text = "";
+                if (statusTimer <= 0f && messageText != null)
+                {
+                    messageText.text = "";
+                    if (bannerPanel != null)
+                        bannerPanel.SetActive(false);
+                }
             }
             if (opponentFlashTimer > 0f)
             {
                 opponentFlashTimer -= Time.deltaTime;
                 if (opponentFlashTimer <= 0f) RestoreOpponentColors();
             }
-            if (hurtDirTimer > 0f && damageDirText != null)
+            if (hurtDirTimer > 0f && damageDirImg != null)
             {
                 hurtDirTimer -= Time.deltaTime;
-                var rt = damageDirText.GetComponent<RectTransform>();
+                var rt = damageDirImg.GetComponent<RectTransform>();
                 float rad = hurtDirAngle * Mathf.Deg2Rad;
                 rt.anchoredPosition = new Vector2(
-                    Mathf.Sin(rad) * 150f, Mathf.Cos(rad) * 150f);
+                    Mathf.Sin(rad) * 300f, Mathf.Cos(rad) * 300f);
                 rt.localRotation =
                     Quaternion.Euler(0f, 0f, -hurtDirAngle);
-                var dc = damageDirText.color;
-                dc.a = Mathf.Clamp01(hurtDirTimer / 0.9f);
-                damageDirText.color = dc;
+                // Hanya bila penembak di luar bidang pandang tengah.
+                var dc = AimRed;
+                dc.a = Mathf.Abs(Mathf.DeltaAngle(0f, hurtDirAngle)) <= 35f
+                    ? 0f : Mathf.Clamp01(hurtDirTimer / 0.9f) * 0.95f;
+                damageDirImg.color = dc;
             }
-            if (monsterDirTimer > 0f && monsterDirText != null)
+            if (monsterDirTimer > 0f && monsterDirImg != null)
             {
                 monsterDirTimer -= Time.deltaTime;
+                float monsterRawAngle = monsterDirAngle;
+                bool monsterAbove = false;
                 // Ikuti posisi penyerang terakhir selagi masih hidup,
                 // supaya panah tetap menunjuk monsternya saat bergerak.
                 if (lastAttacker != null && PlayerCamera != null)
@@ -2158,32 +2617,59 @@ namespace UkkazuMonsterAR
                         Mathf.Rad2Deg;
                     monsterDirAngle = Mathf.DeltaAngle(
                         PlayerCamera.transform.eulerAngles.y, bearing);
+                    monsterRawAngle = monsterDirAngle;
+                    monsterAbove = to.y > 1.2f;
                     // Flyer/boss di atas: panah didorong ke atas layar.
-                    if (to.y > 1.2f && Mathf.Abs(monsterDirAngle) < 60f)
+                    if (monsterAbove && Mathf.Abs(monsterDirAngle) < 60f)
                         monsterDirAngle *= 0.35f;
                 }
-                var mrt = monsterDirText.GetComponent<RectTransform>();
+                var mrt = monsterDirImg.GetComponent<RectTransform>();
                 float mrad = monsterDirAngle * Mathf.Deg2Rad;
                 mrt.anchoredPosition = new Vector2(
-                    Mathf.Sin(mrad) * 118f, Mathf.Cos(mrad) * 118f);
+                    Mathf.Sin(mrad) * 300f, Mathf.Cos(mrad) * 300f);
                 mrt.localRotation =
                     Quaternion.Euler(0f, 0f, -monsterDirAngle);
-                var mc = monsterDirText.color;
-                mc.a = Mathf.Clamp01(monsterDirTimer / 1.5f);
-                monsterDirText.color = mc;
+                // Hanya bila monster di luar bidang pandang tengah
+                // (atau jauh di atas pandangan: Flyer/boss).
+                var mc = MonsterOrange;
+                mc.a = Mathf.Abs(monsterRawAngle) <= 35f && !monsterAbove
+                    ? 0f
+                    : Mathf.Clamp01(monsterDirTimer / 1.5f) * 0.95f;
+                monsterDirImg.color = mc;
                 if (monsterDirTimer <= 0f) lastAttacker = null;
             }
             if (damageFlash != null)
             {
                 var c = damageFlash.color;
-                c.a = Mathf.Max(0f, c.a - Time.deltaTime * 1.4f);
+                c.a = Mathf.Max(0f, c.a - Time.deltaTime * (0.45f / 0.35f));
                 // Sekarat: tepi layar berdenyut merah.
-                if (Playing && playerHp > 0f && playerHp <= 28f && !downed)
+                if (Playing && playerHp > 0f && playerHp < 25f && !downed)
                     c.a = Mathf.Max(c.a,
                         0.22f + 0.16f * Mathf.Sin(Time.time * 6f));
                 damageFlash.color = c;
                 if (hpNumberText != null && c.a <= 0.05f)
                     hpNumberText.color = Color.white;
+            }
+            if (statusPanel != null)
+                statusPanel.SetActive(statusText != null &&
+                    !string.IsNullOrEmpty(statusText.text));
+            if (reloadIcon != null)
+            {
+                bool blink = ammo[weapon] <= 0 || reloading;
+                var rc = Color.white;
+                rc.a = blink
+                    ? 0.45f + 0.55f * Mathf.Abs(Mathf.Sin(Time.time * 6f))
+                    : 1f;
+                reloadIcon.color = rc;
+                if (reloadFill != null)
+                    reloadFill.color = blink ? Teal : NavyButton;
+            }
+            if (hpFill != null && playerHp < 25f && Playing)
+            {
+                var hc = HpRed;
+                hc.a = 0.7f + 0.3f *
+                    (0.5f + 0.5f * Mathf.Sin(Time.time * 10.5f));
+                hpFill.color = hc;
             }
             if (waitingForPeer)
             {
