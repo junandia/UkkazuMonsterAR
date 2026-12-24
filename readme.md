@@ -14,6 +14,9 @@ Game mobile AR tembak monster buatan **Ukkazu Studio**. Monster muncul di dunia 
 - **Power-up** — medkit, amunisi + damage x2, dan bom. Tembak untuk mengambilnya.
 - **Headshot combo** — tembakan kepala memberi skor bonus beruntun.
 - **Kamera + gyro** — latar kamera HP asli, arah pandang mengikuti gerakan HP. Tanpa gyro, seret layar untuk melihat sekeliling.
+- **Kejar-kejaran + sembunyi** — monster aktif mengejar posisimu (Kilat zig-zag, Senja mengitari). Melangkah fisik terdeteksi accelerometer: maju mendekati monster, berbalik + melangkah untuk menjauh. Menjauh sampai keluar bidang pandang membuat monster kehilangan jejak dan mencari-cari; menembak membuatnya menemukanmu lagi. Lingkaran zona aman sesudah wave membuat monster melambat dan tidak menyerang sesaat.
+- **Pengaturan tersimpan** — sensitivitas gyro/seret, ukuran tombol, mode kidal, getar/suara, deteksi langkah.
+- **Tutorial + kartu keamanan** sekali tampil, dan **jeda antar-wave** untuk istirahat menurunkan HP.
 
 ## Monster
 
@@ -63,4 +66,5 @@ ProjectSettings/         Pengaturan project
 ## Catatan
 
 - Deteksi lantai ARCore dan iklan (AdMob) belum masuk versi prototipe ini.
+- Gerak maju-mundur memakai deteksi langkah accelerometer, bukan pelacakan posisi ARCore: arah langkah = arah hadap pandangan, dan sembunyi di balik dinding/furnitur asli belum bisa (butuh ARCore occlusion). Sembunyi saat ini = menjauh + memutus garis pandang virtual.
 - Aset monster disimpan sebagai file git biasa (tanpa Git LFS).

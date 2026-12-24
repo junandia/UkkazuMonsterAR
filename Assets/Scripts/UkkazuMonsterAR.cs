@@ -29,6 +29,13 @@ namespace UkkazuMonsterAR
         public float lastNetSeen;          // terakhir dikirim host (replica)
         public float height = 1.6f;        // tinggi visual (bidik & popup)
         float attackTimer, zigSeed, baseY;
+        // Kejar/sembunyi: mengejar posisi pemain terbaru; bila pemain
+        // menjauh + keluar bidang pandang beberapa detik, monster
+        // kehilangan jejak dan mencari di posisi terakhir terlihat.
+        public bool searching;
+        public float unseenTimer, searchTimer;
+        public Vector3 lastSeenPos;
+        bool lostAnnounced;
         Transform hpBar, hpBarBg;
         Renderer[] renderers;
         Color[] baseColors;
@@ -85,36 +92,97 @@ namespace UkkazuMonsterAR
                 }
             }
 
-            Vector3 playerPos = game.PlayerCamera.transform.position;
+            Vector3 playerPos = game.PlayerWorldPos;
             if (replica)
             {
                 transform.position = Vector3.Lerp(transform.position, netTarget, 8f * Time.deltaTime);
                 FaceTowards(playerPos);
-                TryAttack(game, playerPos);
+                if (!game.InSafeZone(playerPos)) TryAttack(game, playerPos);
                 return;
             }
 
-            Vector3 target = new Vector3(playerPos.x, baseY, playerPos.z);
-            float dist = Vector3.Distance(
-                new Vector3(transform.position.x, 0, transform.position.z),
-                new Vector3(playerPos.x, 0, playerPos.z));
-
-            if (dist > attackRange)
+            // Target kejar: pemain terdekat (host/kawan di co-op).
+            Vector3 chasePos = game.ChaseTargetFor(transform.position);
+            float dist = FlatDist(transform.position, chasePos);
+            bool seen = game.MonsterSeesPlayer(this, chasePos);
+            if (seen)
             {
-                Vector3 dir = (target - transform.position);
+                unseenTimer = 0f;
+                lastSeenPos = chasePos;
+                if (searching)
+                {
+                    searching = false; lostAnnounced = false;
+                    game.OnMonsterFoundPlayer(this);
+                }
+            }
+            else if (!searching)
+            {
+                unseenTimer += Time.deltaTime;
+                // Sembunyi: menjauh + di luar bidang pandang >3 detik.
+                if (unseenTimer > 3f && dist > 3.2f)
+                {
+                    searching = true; searchTimer = 0f;
+                    if (!lostAnnounced)
+                    {
+                        lostAnnounced = true;
+                        game.OnMonsterLostPlayer(this);
+                    }
+                }
+            }
+            else
+            {
+                searchTimer += Time.deltaTime;
+                // Mendekat lagi = ketahuan.
+                if (dist < 2.6f)
+                {
+                    searching = false; lostAnnounced = false;
+                    game.OnMonsterFoundPlayer(this);
+                }
+            }
+
+            Vector3 goal = searching ? lastSeenPos : chasePos;
+            float goalDist = FlatDist(transform.position, goal);
+            float speedMul = searching ? 0.55f : game.ChaseSpeedMul(this, dist);
+            if (game.PlayerInSafeZoneNow) speedMul *= 0.35f;
+            if (goalDist > (searching ? 0.5f : attackRange))
+            {
+                Vector3 dir = goal - transform.position;
                 dir.y = 0f; dir.Normalize();
-                if (type == MonsterType.Runner)
+                if (type == MonsterType.Runner && !searching)
                 {
                     Vector3 side = new Vector3(-dir.z, 0, dir.x);
                     dir = (dir + side * Mathf.Sin(Time.time * 3f + zigSeed) * 0.7f).normalized;
                 }
-                Vector3 next = transform.position + dir * speed * Time.deltaTime;
+                if (type == MonsterType.Flyer && !searching)
+                {
+                    // Senja mengitari pemain sambil mendekat.
+                    Vector3 side = new Vector3(-dir.z, 0, dir.x);
+                    dir = (dir + side * 0.55f).normalized;
+                }
+                Vector3 next = transform.position + dir * speed * speedMul * Time.deltaTime;
                 next.y = baseY + (type == MonsterType.Flyer || type == MonsterType.Boss
                     ? Mathf.Sin(Time.time * 2.5f + zigSeed) * 0.25f : 0f);
                 transform.position = next;
-                FaceTowards(playerPos);
+                FaceTowards(searching ? lastSeenPos + Vector3.up : chasePos);
             }
-            else TryAttack(game, playerPos);
+            else if (searching)
+            {
+                // Sampai di titik terakhir: berputar mencari.
+                transform.Rotate(0f, 55f * Time.deltaTime, 0f);
+                if (searchTimer > 9f)
+                {
+                    // Menyerah mencari: kembali mengejar (jangan macet).
+                    searching = false; lostAnnounced = false; unseenTimer = 0f;
+                    lastSeenPos = chasePos;
+                }
+            }
+            else if (!game.PlayerInSafeZoneNow) TryAttack(game, chasePos);
+        }
+
+        static float FlatDist(Vector3 a, Vector3 b)
+        {
+            float dx = a.x - b.x, dz = a.z - b.z;
+            return Mathf.Sqrt(dx * dx + dz * dz);
         }
 
         void FaceTowards(Vector3 playerPos)
@@ -134,7 +202,10 @@ namespace UkkazuMonsterAR
             if (dist <= attackRange + 0.2f && attackTimer <= 0f)
             {
                 attackTimer = 1.5f;
-                game.DamagePlayer(damage, null, transform.position, this);
+                // Di host co-op, monster yang mengejar kawan tidak
+                // melukai host; replica di HP kawan yang menyerang dia.
+                if (replica || game.IsLocalChaseTarget(playerPos))
+                    game.DamagePlayer(damage, null, transform.position, this);
             }
         }
     }
@@ -324,6 +395,43 @@ namespace UkkazuMonsterAR
         AudioClip shootClip, hitClip, killClip, hurtClip, powerClip;
         bool soundOn = true;
 
+        // --- pengaturan tersimpan (PlayerPrefs) ---
+        float gyroSens = 1f, dragSens = 1f;
+        int buttonSize = 1; // 0 kecil, 1 sedang, 2 besar
+        bool leftHanded, vibrateOn = true, stepDetectOn = true;
+        GameObject settingsPanel, tutorialPanel, breakPanel;
+        Text settingsText, tutorialText, breakText;
+        Button breakButton;
+        bool settingsFromPause;
+        int tutorialPage;
+        GameMode pendingMode; bool hasPendingMode, tutorialBypass;
+
+        // --- posisi pemain virtual + deteksi langkah ---
+        // Tanpa ARCore belum ada pelacakan posisi sejati: langkah fisik
+        // dideteksi accelerometer, pemain virtual bergerak ke arah hadap.
+        public Vector3 PlayerWorldPos => playerPos;
+        Vector3 playerPos = new Vector3(0f, 1.6f, 0f);
+        Vector3 partnerPos = new Vector3(0f, 1.6f, 0f);
+        bool partnerPosKnown;
+        int stepCount;
+        float accelSmooth = 1f, lastStepTime = -9f, recentStepRate;
+        bool stepArmed = true;
+        float areaWarnTimer;
+        Text stateText;
+
+        // --- jeda antar-wave + zona aman ---
+        bool waveBreak;
+        float breakTimer;
+        GameObject safeZoneObj;
+        Vector3 safeZonePos; float safeZoneUntil;
+        public bool PlayerInSafeZoneNow =>
+            safeZoneObj != null && Time.time < safeZoneUntil &&
+            InSafeZone(playerPos);
+        public bool InSafeZone(Vector3 pos) =>
+            safeZoneObj != null && Time.time < safeZoneUntil &&
+            Vector2.Distance(new Vector2(pos.x, pos.z),
+                new Vector2(safeZonePos.x, safeZonePos.z)) < 1.6f;
+
         LanNetwork net;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -346,9 +454,12 @@ namespace UkkazuMonsterAR
             Screen.autorotateToPortraitUpsideDown = false;
             Screen.autorotateToLandscapeLeft = true;
             Screen.autorotateToLandscapeRight = true;
+            LoadSettings();
             BuildCamera();
             BuildAudio();
             BuildUI();
+            ApplyLayoutSettings();
+            InitStepSensor();
             net = gameObject.AddComponent<LanNetwork>();
             net.OnMessage = HandleNetworkMessage;
             ShowMenu();
@@ -533,15 +644,19 @@ namespace UkkazuMonsterAR
                     Vector2 d = dragPos.Value - lastDrag;
                     // Abaikan seretan dari zona tombol: tembak/reload
                     // kanan bawah dan slot senjata kiri bawah.
+                    bool fireSide = leftHanded
+                        ? lastDrag.x < Screen.width * 0.30f
+                        : lastDrag.x > Screen.width * 0.70f;
+                    bool slotSide = leftHanded
+                        ? lastDrag.x > Screen.width * 0.68f
+                        : lastDrag.x < Screen.width * 0.32f;
                     bool onButtons =
-                        (lastDrag.x > Screen.width * 0.70f &&
-                         lastDrag.y < Screen.height * 0.46f) ||
-                        (lastDrag.x < Screen.width * 0.32f &&
-                         lastDrag.y < Screen.height * 0.22f);
+                        (fireSide && lastDrag.y < Screen.height * 0.46f) ||
+                        (slotSide && lastDrag.y < Screen.height * 0.22f);
                     if (!onButtons)
                     {
-                        yaw += d.x * 0.14f;
-                        pitch = Mathf.Clamp(pitch - d.y * 0.14f, -55f, 55f);
+                        yaw += d.x * 0.14f * dragSens;
+                        pitch = Mathf.Clamp(pitch - d.y * 0.14f * dragSens, -55f, 55f);
                     }
                 }
                 lastDrag = dragPos.Value; dragging = true;
@@ -565,11 +680,174 @@ namespace UkkazuMonsterAR
             if (!smoothInit) { smoothedRot = rot; smoothInit = true; }
             else
             {
-                float k = 1f - Mathf.Exp(-10f * Time.deltaTime);
+                float k = 1f - Mathf.Exp(-10f * gyroSens * Time.deltaTime);
                 if (Quaternion.Angle(smoothedRot, rot) > 0.04f)
                     smoothedRot = Quaternion.Slerp(smoothedRot, rot, k);
             }
             PlayerCamera.transform.rotation = smoothedRot;
+            PlayerCamera.transform.position = playerPos;
+        }
+
+        // ===== PENGATURAN / LANGKAH / KEJAR-SEMBUNYI =====
+        void LoadSettings()
+        {
+            gyroSens = PlayerPrefs.GetFloat("UkkazuGyroSens", 1f);
+            dragSens = PlayerPrefs.GetFloat("UkkazuDragSens", 1f);
+            buttonSize = PlayerPrefs.GetInt("UkkazuButtonSize", 1);
+            leftHanded = PlayerPrefs.GetInt("UkkazuLeftHanded", 0) == 1;
+            vibrateOn = PlayerPrefs.GetInt("UkkazuVibrate", 1) == 1;
+            soundOn = PlayerPrefs.GetInt("UkkazuSound", 1) == 1;
+            stepDetectOn = PlayerPrefs.GetInt("UkkazuStepDetect", 1) == 1;
+        }
+
+        void SaveSettings()
+        {
+            PlayerPrefs.SetFloat("UkkazuGyroSens", gyroSens);
+            PlayerPrefs.SetFloat("UkkazuDragSens", dragSens);
+            PlayerPrefs.SetInt("UkkazuButtonSize", buttonSize);
+            PlayerPrefs.SetInt("UkkazuLeftHanded", leftHanded ? 1 : 0);
+            PlayerPrefs.SetInt("UkkazuVibrate", vibrateOn ? 1 : 0);
+            PlayerPrefs.SetInt("UkkazuSound", soundOn ? 1 : 0);
+            PlayerPrefs.SetInt("UkkazuStepDetect", stepDetectOn ? 1 : 0);
+            PlayerPrefs.Save();
+            RefreshSettingsText();
+        }
+
+        void InitStepSensor()
+        {
+#if ENABLE_INPUT_SYSTEM
+            if (Accelerometer.current != null)
+                InputSystem.EnableDevice(Accelerometer.current);
+#endif
+        }
+
+        // Deteksi langkah: puncak magnitudo akselerasi (satuan g) dengan
+        // ambang + jeda anti goyangan tangan. Arah langkah = arah hadap
+        // pandangan (batas jujur tanpa ARCore: untuk menjauh, berbalik
+        // dulu lalu melangkah).
+        void UpdateStepDetection()
+        {
+            recentStepRate = Mathf.Max(0f, recentStepRate - Time.deltaTime * 0.5f);
+            if (!Playing || IsVersus || !stepDetectOn || downed) return;
+#if ENABLE_INPUT_SYSTEM
+            if (Accelerometer.current == null) return;
+            float mag = Accelerometer.current.acceleration.ReadValue().magnitude;
+#else
+            float mag = Input.acceleration.magnitude;
+#endif
+            accelSmooth = Mathf.Lerp(accelSmooth, mag, 0.35f);
+            if (accelSmooth < 0.92f) stepArmed = true;
+            if (stepArmed && accelSmooth > 1.22f &&
+                Time.time - lastStepTime > 0.38f)
+            {
+                stepArmed = false;
+                lastStepTime = Time.time;
+                stepCount++;
+                recentStepRate = Mathf.Min(3f, recentStepRate + 1f);
+                Vector3 fwd = PlayerCamera.transform.forward;
+                fwd.y = 0f;
+                if (fwd.sqrMagnitude < 0.01f) return;
+                fwd.Normalize();
+                Vector3 next = playerPos + fwd * 0.6f;
+                float r = Mathf.Sqrt(next.x * next.x + next.z * next.z);
+                if (r > 6f)
+                {
+                    next.x *= 6f / r; next.z *= 6f / r;
+                    if (Time.time > areaWarnTimer)
+                    {
+                        areaWarnTimer = Time.time + 4f;
+                        ShowMessage("Batas area main — kembali ke tengah ruangan!", 2.5f);
+                    }
+                }
+                playerPos = next;
+            }
+        }
+
+        public Vector3 ChaseTargetFor(Vector3 monsterPos)
+        {
+            if (Mode == GameMode.CoopHost && partnerPosKnown)
+            {
+                float dMe = Vector2.Distance(
+                    new Vector2(monsterPos.x, monsterPos.z),
+                    new Vector2(playerPos.x, playerPos.z));
+                float dPartner = Vector2.Distance(
+                    new Vector2(monsterPos.x, monsterPos.z),
+                    new Vector2(partnerPos.x, partnerPos.z));
+                if (dPartner < dMe) return partnerPos;
+            }
+            return playerPos;
+        }
+
+        public bool IsLocalChaseTarget(Vector3 target) =>
+            Vector2.Distance(new Vector2(target.x, target.z),
+                new Vector2(playerPos.x, playerPos.z)) < 0.3f;
+
+        public bool MonsterSeesPlayer(Monster m, Vector3 target)
+        {
+            // Terlihat bila dekat, atau pemain menghadap monster
+            // (garis pandang virtual). Target kawan di host: anggap
+            // terlihat bila dekat saja.
+            float dist = Vector2.Distance(
+                new Vector2(m.transform.position.x, m.transform.position.z),
+                new Vector2(target.x, target.z));
+            if (dist < 2.8f) return true;
+            if (!IsLocalChaseTarget(target)) return dist < 6f;
+            Vector3 to = m.transform.position - playerPos; to.y = 0f;
+            Vector3 fwd = PlayerCamera.transform.forward; fwd.y = 0f;
+            if (to.sqrMagnitude < 0.01f || fwd.sqrMagnitude < 0.01f)
+                return true;
+            return Vector3.Angle(fwd, to) < 55f && dist < 13f;
+        }
+
+        public float ChaseSpeedMul(Monster m, float dist)
+        {
+            // Pemain berlari menjauh (langkah cepat berurutan): monster
+            // lebih agresif, tapi dibatasi supaya tetap bisa lolos.
+            float mul = 1f;
+            if (recentStepRate > 1.6f && dist > 3f) mul = 1.25f;
+            if (dist > 9f) mul *= 1.3f; // jangan tertinggal jauh
+            return mul;
+        }
+
+        public void OnMonsterLostPlayer(Monster m)
+        {
+            ShowMessage(MonsterName(m.type) +
+                " kehilangan jejakmu — sembunyi berhasil!", 2.5f);
+            ShowKillFeed(MonsterName(m.type) + " mencari...");
+            Play(powerClip);
+        }
+
+        public void OnMonsterFoundPlayer(Monster m)
+        {
+            ShowMessage(MonsterName(m.type) + " menemukanmu lagi!", 1.8f);
+            Play(hurtClip);
+        }
+
+        void SpawnSafeZone()
+        {
+            ClearSafeZone();
+            float ang = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+            safeZonePos = new Vector3(
+                playerPos.x + Mathf.Cos(ang) * 2.2f, 0.03f,
+                playerPos.z + Mathf.Sin(ang) * 2.2f);
+            float r = Mathf.Sqrt(safeZonePos.x * safeZonePos.x +
+                safeZonePos.z * safeZonePos.z);
+            if (r > 5f) { safeZonePos.x *= 5f / r; safeZonePos.z *= 5f / r; }
+            safeZoneUntil = Time.time + 25f;
+            safeZoneObj = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            safeZoneObj.name = "SafeZone";
+            safeZoneObj.transform.position = safeZonePos;
+            safeZoneObj.transform.localScale = new Vector3(3.2f, 0.03f, 3.2f);
+            var mat = new Material(UnlitShader());
+            mat.color = new Color(0.1f, 0.9f, 0.75f, 0.35f);
+            safeZoneObj.GetComponent<Renderer>().material = mat;
+            Destroy(safeZoneObj.GetComponent<Collider>());
+        }
+
+        void ClearSafeZone()
+        {
+            if (safeZoneObj != null) Destroy(safeZoneObj);
+            safeZoneObj = null;
         }
 
         public float CurrentYawDelta =>
@@ -1166,6 +1444,15 @@ namespace UkkazuMonsterAR
                 new Vector2(24f, 0f), new Vector2(-12f, 0f),
                 TextAnchor.MiddleLeft, true);
 
+            // Keadaan monster terdekat + langkah (kejar/sembunyi).
+            var statePanel = MakeBox(hudPanel.transform, "StatePanel",
+                NavyPanel, new Vector2(0f, 1f), new Vector2(0f, 1f),
+                new Vector2(40f, -164f), new Vector2(520f, 56f));
+            stateText = MakeText(statePanel.transform, "", 32,
+                Color.white, Vector2.zero, Vector2.one,
+                new Vector2(20f, 0f), new Vector2(-12f, 0f),
+                TextAnchor.MiddleLeft, true);
+
             // Kill feed rata kanan di bawah jeda, maks 3 baris.
             var feedPanel = MakeBox(hudPanel.transform, "KillFeedPanel",
                 NavyPanel, new Vector2(1f, 1f), new Vector2(1f, 1f),
@@ -1325,6 +1612,15 @@ namespace UkkazuMonsterAR
             ipInput.placeholder = ipPlaceholder;
             ipInput.contentType = InputField.ContentType.Standard;
 
+            MakeButton(menuPanel.transform, "PENGATURAN", NavyPanel,
+                new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(80f, 150f), new Vector2(460f, 250f),
+                () => OpenSettings(false), 34);
+            MakeButton(menuPanel.transform, "CARA MAIN + KEAMANAN", NavyPanel,
+                new Vector2(0f, 0f), new Vector2(0f, 0f),
+                new Vector2(490f, 150f), new Vector2(1010f, 250f),
+                () => OpenTutorial(false), 34);
+
             menuInfoText = MakeText(menuPanel.transform, "", 30, TextSoft,
                 new Vector2(0f, 0f), new Vector2(0.55f, 0.30f),
                 new Vector2(80f, 36f), new Vector2(-20f, 0f),
@@ -1352,14 +1648,10 @@ namespace UkkazuMonsterAR
                 new Vector2(0f, 1f), new Vector2(1f, 1f),
                 new Vector2(80f, -468f), new Vector2(-80f, -358f),
                 () => StartGame(Mode), 38);
-            MakeButton(pauseCard.transform, "SUARA: NYALA/MATI", NavyPanel,
+            MakeButton(pauseCard.transform, "PENGATURAN", NavyPanel,
                 new Vector2(0f, 1f), new Vector2(1f, 1f),
                 new Vector2(80f, -596f), new Vector2(-80f, -496f),
-                () =>
-                {
-                    soundOn = !soundOn;
-                    ShowMessage(soundOn ? "Suara nyala" : "Suara mati");
-                }, 34);
+                () => OpenSettings(true), 34);
             MakeButton(pauseCard.transform, "KELUAR KE MENU",
                 new Color32(150, 45, 38, 200),
                 new Vector2(0f, 0f), new Vector2(1f, 0f),
@@ -1389,6 +1681,243 @@ namespace UkkazuMonsterAR
                 new Vector2(0f, 0f), new Vector2(1f, 0f),
                 new Vector2(180f, 56f), new Vector2(-180f, 168f),
                 ShowMenu, 40);
+
+            BuildSettingsPanel();
+            BuildTutorialPanel();
+            BuildBreakPanel();
+        }
+
+        Button SettingRow(Transform parent, string label, float y, Action a)
+        {
+            return MakeButton(parent, label, NavyPanel,
+                new Vector2(0f, 1f), new Vector2(1f, 1f),
+                new Vector2(70f, y - 92f), new Vector2(-70f, y), a, 36);
+        }
+
+        void BuildSettingsPanel()
+        {
+            settingsPanel = MakePanel("Settings",
+                new Color32(10, 25, 40, 200));
+            var card = MakeBox(settingsPanel.transform, "Card",
+                new Color32(10, 25, 40, 230), new Vector2(0.5f, 0.5f),
+                new Vector2(0.5f, 0.5f), Vector2.zero,
+                new Vector2(1180f, 980f));
+            card.raycastTarget = true;
+            MakeText(card.transform, "PENGATURAN", 64, Color.white,
+                new Vector2(0f, 0.90f), Vector2.one, Vector2.zero,
+                Vector2.zero, TextAnchor.MiddleCenter, true);
+            settingsText = MakeText(card.transform, "", 34, TextSoft,
+                new Vector2(0f, 0.80f), new Vector2(1f, 0.90f),
+                new Vector2(70f, 0f), new Vector2(-70f, 0f),
+                TextAnchor.MiddleLeft, true);
+            float y = -190f;
+            SettingRow(card.transform, "SENSITIVITAS GYRO  -  /  +", y, () =>
+            { gyroSens = gyroSens >= 1.55f ? 0.6f : gyroSens + 0.2f; SaveSettings(); }); y -= 108f;
+            SettingRow(card.transform, "SENSITIVITAS SERET  -  /  +", y, () =>
+            { dragSens = dragSens >= 1.55f ? 0.6f : dragSens + 0.2f; SaveSettings(); }); y -= 108f;
+            SettingRow(card.transform, "UKURAN TOMBOL: KECIL/SEDANG/BESAR", y, () =>
+            { buttonSize = (buttonSize + 1) % 3; SaveSettings(); ApplyLayoutSettings(); }); y -= 108f;
+            SettingRow(card.transform, "MODE KIDAL: NYALA/MATI", y, () =>
+            { leftHanded = !leftHanded; SaveSettings(); ApplyLayoutSettings(); }); y -= 108f;
+            SettingRow(card.transform, "DETEKSI LANGKAH: NYALA/MATI", y, () =>
+            { stepDetectOn = !stepDetectOn; SaveSettings(); }); y -= 108f;
+            SettingRow(card.transform, "GETAR + SUARA: NYALA/MATI", y, () =>
+            {
+                vibrateOn = !vibrateOn; soundOn = vibrateOn; SaveSettings();
+            }); y -= 108f;
+            MakeButton(card.transform, "KEMBALI", Teal,
+                new Vector2(0f, 0f), new Vector2(1f, 0f),
+                new Vector2(70f, 36f), new Vector2(-70f, 146f),
+                CloseSettings, 40);
+            settingsPanel.SetActive(false);
+            RefreshSettingsText();
+        }
+
+        void RefreshSettingsText()
+        {
+            if (settingsText == null) return;
+            settingsText.text =
+                $"Gyro {gyroSens:0.0}x   Seret {dragSens:0.0}x   " +
+                $"Tombol {(buttonSize == 0 ? "Kecil" : buttonSize == 2 ? "Besar" : "Sedang")}\n" +
+                $"Kidal {(leftHanded ? "Nyala" : "Mati")}   " +
+                $"Langkah {(stepDetectOn ? "Nyala" : "Mati")}   " +
+                $"Getar/Suara {(vibrateOn ? "Nyala" : "Mati")}";
+        }
+
+        void OpenSettings(bool fromPause)
+        {
+            settingsFromPause = fromPause;
+            RefreshSettingsText();
+            settingsPanel.SetActive(true);
+            settingsPanel.transform.SetAsLastSibling();
+        }
+
+        void CloseSettings()
+        {
+            settingsPanel.SetActive(false);
+            SaveSettings();
+        }
+
+        // Ukuran tombol + kidal: cerminkan zona tembak/slot/amunisi.
+        void ApplyLayoutSettings()
+        {
+            float scale = buttonSize == 0 ? 0.85f
+                : buttonSize == 2 ? 1.18f : 1f;
+            void Place(Button b, float anchorX, float x, float yy)
+            {
+                if (b == null) return;
+                var rt = b.GetComponent<RectTransform>();
+                rt.anchorMin = rt.anchorMax = new Vector2(anchorX, 0f);
+                rt.anchoredPosition = new Vector2(x, yy);
+                rt.localScale = Vector3.one * scale;
+            }
+            float fireAnchor = leftHanded ? 0f : 1f;
+            float slotAnchor = leftHanded ? 1f : 0f;
+            float sgn = leftHanded ? 1f : -1f;
+            Place(fireButton, fireAnchor, sgn * 190f, 200f);
+            Place(reloadButton, fireAnchor, sgn * 430f, 330f);
+            void PlaceSlot(Image img, float x)
+            {
+                if (img == null) return;
+                var rt = img.GetComponent<RectTransform>();
+                rt.anchorMin = rt.anchorMax = new Vector2(slotAnchor, 0f);
+                rt.pivot = new Vector2(slotAnchor, 0f);
+                rt.anchoredPosition = new Vector2(
+                    leftHanded ? -x : x, 40f);
+                rt.localScale = Vector3.one * scale;
+            }
+            PlaceSlot(slot1Img, 40f);
+            PlaceSlot(slot2Img, 300f);
+            void PlaceText(Text t, float yMin, float yMax)
+            {
+                if (t == null) return;
+                var rt = t.rectTransform;
+                rt.anchorMin = rt.anchorMax = new Vector2(fireAnchor, 0f);
+                rt.offsetMin = leftHanded
+                    ? new Vector2(90f, yMin) : new Vector2(-560f, yMin);
+                rt.offsetMax = leftHanded
+                    ? new Vector2(560f, yMax) : new Vector2(-90f, yMax);
+                t.alignment = leftHanded
+                    ? TextAnchor.MiddleLeft : TextAnchor.MiddleRight;
+            }
+            PlaceText(ammoText, 348f, 452f);
+            PlaceText(weaponText, 452f, 500f);
+        }
+
+        void BuildTutorialPanel()
+        {
+            tutorialPanel = MakePanel("Tutorial",
+                new Color32(10, 25, 40, 215));
+            var card = MakeBox(tutorialPanel.transform, "Card",
+                new Color32(10, 25, 40, 235), new Vector2(0.5f, 0.5f),
+                new Vector2(0.5f, 0.5f), Vector2.zero,
+                new Vector2(1240f, 820f));
+            card.raycastTarget = true;
+            tutorialText = MakeText(card.transform, "", 42, Color.white,
+                new Vector2(0.06f, 0.30f), new Vector2(0.94f, 0.96f),
+                Vector2.zero, Vector2.zero,
+                TextAnchor.MiddleCenter, true);
+            MakeButton(card.transform, "LANJUT", Teal,
+                new Vector2(0f, 0f), new Vector2(1f, 0f),
+                new Vector2(180f, 56f), new Vector2(-180f, 176f),
+                NextTutorialPage, 42);
+            tutorialPanel.SetActive(false);
+        }
+
+        void OpenTutorial(bool thenStart)
+        {
+            tutorialPage = 0;
+            ShowTutorialPage();
+            tutorialPanel.SetActive(true);
+            tutorialPanel.transform.SetAsLastSibling();
+        }
+
+        void ShowTutorialPage()
+        {
+            tutorialText.text = tutorialPage == 0
+                ? "CARA MAIN\n\n1. Putar badanmu mencari monster\n" +
+                  "(lihat kompas di atas).\n" +
+                  "2. Arahkan lingkaran bidik ke monster.\n" +
+                  "3. Tekan TEMBAK besar. RELOAD bila peluru habis,\n" +
+                  "ketuk slot kiri untuk ganti senjata.\n" +
+                  "4. Melangkah maju mendekati monster;\n" +
+                  "berbalik lalu melangkah untuk menjauh + sembunyi.\n" +
+                  "Monster yang kehilangan jejak akan mencari-cari!"
+                : "KEAMANAN DULU YA\n\n" +
+                  "Main di ruangan lapang, jauh dari tangga\n" +
+                  "dan barang pecah. Jangan berlari membelakangi\n" +
+                  "ruangan — berbalik dulu, lihat jalanmu.\n" +
+                  "Berhenti bila pusing. Anak-anak didampingi.\n" +
+                  "Turunkan HP saat jeda antar-wave, istirahat sebentar.";
+        }
+
+        void NextTutorialPage()
+        {
+            if (tutorialPage == 0)
+            {
+                tutorialPage = 1;
+                ShowTutorialPage();
+                return;
+            }
+            tutorialPanel.SetActive(false);
+            PlayerPrefs.SetInt("UkkazuTutorialSeen", 1);
+            PlayerPrefs.Save();
+            if (hasPendingMode)
+            {
+                hasPendingMode = false;
+                tutorialBypass = true;
+                StartGame(pendingMode);
+                tutorialBypass = false;
+            }
+        }
+
+        void BuildBreakPanel()
+        {
+            breakPanel = MakePanel("WaveBreak",
+                new Color32(10, 25, 40, 120));
+            var card = MakeBox(breakPanel.transform, "Card",
+                new Color32(10, 25, 40, 215), new Vector2(0.5f, 0.5f),
+                new Vector2(0.5f, 0.5f), Vector2.zero,
+                new Vector2(1040f, 620f));
+            card.raycastTarget = true;
+            breakText = MakeText(card.transform, "", 48, Color.white,
+                new Vector2(0.06f, 0.38f), new Vector2(0.94f, 0.96f),
+                Vector2.zero, Vector2.zero,
+                TextAnchor.MiddleCenter, true);
+            breakButton = MakeButton(card.transform, "LANJUT WAVE BERIKUTNYA",
+                Teal, new Vector2(0f, 0f), new Vector2(1f, 0f),
+                new Vector2(140f, 56f), new Vector2(-140f, 176f),
+                () => EndWaveBreak(true), 40);
+            breakPanel.SetActive(false);
+        }
+
+        void StartWaveBreak()
+        {
+            waveBreak = true;
+            breakTimer = 10f;
+            playerHp = Mathf.Min(100f, playerHp + 15f);
+            SpawnSafeZone();
+            breakText.text =
+                $"WAVE {wave} BERSIH!\n\nSkor {score}   Kill {kills}   HP +15\n" +
+                "Turunkan HP sebentar, tarik napas.\n" +
+                "Lingkaran hijau = zona aman sesaat.";
+            breakButton.gameObject.SetActive(Mode != GameMode.CoopClient);
+            breakPanel.SetActive(true);
+            breakPanel.transform.SetAsLastSibling();
+            if (Mode == GameMode.CoopHost)
+                net.Send("BREAK|" + wave + "|" + score);
+            RefreshHud();
+        }
+
+        void EndWaveBreak(bool announce)
+        {
+            if (!waveBreak) return;
+            waveBreak = false;
+            breakPanel.SetActive(false);
+            if (Mode == GameMode.CoopClient && !announce) return;
+            if (Mode == GameMode.CoopHost)
+                net.Send("WAVE|" + (wave + 1));
+            NextWave();
         }
 
         void SetMenuInfo(string s)
@@ -1488,6 +2017,10 @@ namespace UkkazuMonsterAR
             if (statusText != null) statusText.text = "";
             net.StopAll(); // kirim BYE + tutup socket bersih
             ClearField();
+            waveBreak = false; ClearSafeZone();
+            if (breakPanel != null) breakPanel.SetActive(false);
+            if (settingsPanel != null) settingsPanel.SetActive(false);
+            if (tutorialPanel != null) tutorialPanel.SetActive(false);
             menuPanel.SetActive(true);
             hudPanel.SetActive(false);
             pausePanel.SetActive(false);
@@ -1516,6 +2049,14 @@ namespace UkkazuMonsterAR
 
         void StartGame(GameMode mode)
         {
+            // Tutorial + kartu keamanan sekali tampil sebelum main pertama.
+            if (!tutorialBypass &&
+                PlayerPrefs.GetInt("UkkazuTutorialSeen", 0) == 0)
+            {
+                pendingMode = mode; hasPendingMode = true;
+                OpenTutorial(true);
+                return;
+            }
             // IP manual harus valid sebelum mulai, jangan diam-diam broadcast.
             string manualIp = ipInput != null ? ipInput.text.Trim() : "";
             if ((mode == GameMode.CoopClient || mode == GameMode.VersusClient) &&
@@ -1539,6 +2080,13 @@ namespace UkkazuMonsterAR
             partnerHpValue = 100f; bossSpawned = false; nextPowerUpId = 1;
             versusInvulnUntil = 0f; downCount = 0;
             weapon = 0; ammo[0] = magSize[0]; ammo[1] = magSize[1];
+            playerPos = new Vector3(0f, 1.6f, 0f);
+            partnerPos = playerPos; partnerPosKnown = false;
+            stepCount = 0; recentStepRate = 0f;
+            waveBreak = false; ClearSafeZone();
+            if (breakPanel != null) breakPanel.SetActive(false);
+            if (settingsPanel != null) settingsPanel.SetActive(false);
+            if (tutorialPanel != null) tutorialPanel.SetActive(false);
             reloading = false; headshotCombo = 0; damageBoostTimer = 0f;
             calibrated = false; yaw = 0f; pitch = 0f;
             menuPanel.SetActive(false);
@@ -1899,7 +2447,8 @@ namespace UkkazuMonsterAR
             if (bossWave) bossSpawned = true;
             float y = type == MonsterType.Flyer ? 0.9f
                 : type == MonsterType.Boss ? 0.6f : 0f;
-            var pos = new Vector3(Mathf.Cos(angle) * radius, y, Mathf.Sin(angle) * radius);
+            var pos = new Vector3(playerPos.x + Mathf.Cos(angle) * radius, y,
+                playerPos.z + Mathf.Sin(angle) * radius);
             SpawnMonster(type, pos);
         }
 
@@ -2109,7 +2658,7 @@ namespace UkkazuMonsterAR
             ammo[weapon]--;
             shootCooldown = weaponRate[weapon];
             Play(shootClip);
-            if (soundOn) Handheld.Vibrate();
+            if (vibrateOn) Handheld.Vibrate();
             if (ammo[weapon] == 0) StartReload();
             RefreshHud();
 
@@ -2250,6 +2799,12 @@ namespace UkkazuMonsterAR
             Vector3? hitPoint = null)
         {
             if (m == null) return;
+            // Menembak = ketahuan: monster berhenti mencari, mengejar lagi.
+            if (m.searching)
+            {
+                m.searching = false; m.unseenTimer = 0f;
+                m.lastSeenPos = playerPos;
+            }
             Play(hitClip);
             m.Flash();
             ShowHitmarker(false);
@@ -2279,10 +2834,12 @@ namespace UkkazuMonsterAR
             Vector3? attackerPos = null, Monster attacker = null)
         {
             if (!Playing || downed) return;
+            if (waveBreak) return;
+            if (attacker != null && PlayerInSafeZoneNow) return;
             if (IsVersus && Time.time < versusInvulnUntil) return;
             playerHp -= dmg;
             Play(hurtClip);
-            if (soundOn) Handheld.Vibrate();
+            if (vibrateOn) Handheld.Vibrate();
             damageFlash.color = new Color32(192, 57, 43, 115);
             if (fromAngleDeg.HasValue)
             {
@@ -2422,9 +2979,10 @@ namespace UkkazuMonsterAR
             // perubahan arah hadap HP lawan (mengelak dengan bergerak/berputar).
             float ang = -opponentYawDelta * Mathf.Deg2Rad;
             opponentAvatar.transform.position =
-                new Vector3(Mathf.Sin(ang) * 5f, 1.05f, Mathf.Cos(ang) * 5f);
+                new Vector3(playerPos.x + Mathf.Sin(ang) * 5f, 1.05f,
+                    playerPos.z + Mathf.Cos(ang) * 5f);
             opponentAvatar.transform.LookAt(
-                new Vector3(0f, 1.05f, 0f));
+                new Vector3(playerPos.x, 1.05f, playerPos.z));
         }
 
         // ================= UPDATE =================
@@ -2533,10 +3091,49 @@ namespace UkkazuMonsterAR
             }
         }
 
+        void UpdateMonsterStateHud()
+        {
+            if (stateText == null) return;
+            if (!Playing || IsVersus)
+            {
+                stateText.text = stepDetectOn && Playing
+                    ? "Langkah " + stepCount : "";
+                return;
+            }
+            Monster nearest = null; float best = float.MaxValue;
+            foreach (var m in monsters.Values)
+            {
+                float d = Vector2.Distance(
+                    new Vector2(m.transform.position.x, m.transform.position.z),
+                    new Vector2(playerPos.x, playerPos.z));
+                if (d < best) { best = d; nearest = m; }
+            }
+            string steps = stepDetectOn ? "   Langkah " + stepCount : "";
+            if (PlayerInSafeZoneNow)
+                stateText.text = "ZONA AMAN — monster melambat" + steps;
+            else if (nearest == null)
+                stateText.text = waveBreak ? "Jeda — istirahat" + steps
+                    : "Aman... monster berikutnya datang" + steps;
+            else if (nearest.searching)
+                stateText.text = MonsterName(nearest.type) +
+                    " kehilangan jejakmu" + steps;
+            else if (best < 2.4f)
+                stateText.text = "AWAS! " + MonsterName(nearest.type) +
+                    " mendekat " + best.ToString("0.0") + "m" + steps;
+            else
+                stateText.text = MonsterName(nearest.type) +
+                    " mengejar " + best.ToString("0.0") + "m" + steps;
+            stateText.color = nearest != null && !nearest.searching &&
+                best < 2.4f && !PlayerInSafeZoneNow
+                ? new Color(1f, 0.45f, 0.35f) : Color.white;
+        }
+
         void Update()
         {
             ApplySafeArea();
+            UpdateStepDetection();
             UpdateLook();
+            UpdateMonsterStateHud();
             UpdateWebcamQuad();
             UpdateCompassAndCrosshair();
             if (hitmarkerTimer > 0f && hitmarkerGroup != null)
@@ -2709,8 +3306,22 @@ namespace UkkazuMonsterAR
                 }
             }
 
+            if (waveBreak && Mode != GameMode.CoopClient)
+            {
+                breakTimer -= Time.deltaTime;
+                if (breakText != null && breakTimer > 0f)
+                    breakText.text =
+                        $"WAVE {wave} BERSIH!\n\nSkor {score}   Kill {kills}   HP +15\n" +
+                        "Turunkan HP sebentar, tarik napas.\n" +
+                        $"Lanjut otomatis {Mathf.CeilToInt(breakTimer)} dtk " +
+                        "atau tekan LANJUT.";
+                if (breakTimer <= 0f) EndWaveBreak(true);
+            }
+            if (safeZoneObj != null && Time.time >= safeZoneUntil)
+                ClearSafeZone();
+
             // Spawning wave (single + host co-op)
-            if (!IsVersus && Mode != GameMode.CoopClient)
+            if (!IsVersus && Mode != GameMode.CoopClient && !waveBreak)
             {
                 if (toSpawn > 0)
                 {
@@ -2722,14 +3333,13 @@ namespace UkkazuMonsterAR
                         toSpawn--;
                     }
                 }
-                else if (monsters.Count == 0)
+                else if (monsters.Count == 0 && !waveBreak && wave > 0)
                 {
                     intermissionTimer += Time.deltaTime;
-                    if (intermissionTimer > 3f)
+                    if (intermissionTimer > 1.2f)
                     {
                         intermissionTimer = 0f;
-                        playerHp = Mathf.Min(100f, playerHp + 15f);
-                        NextWave();
+                        StartWaveBreak();
                     }
                 }
             }
@@ -2753,7 +3363,9 @@ namespace UkkazuMonsterAR
                     net.Send(sb.ToString());
                 }
                 if (IsCoop)
-                    net.Send("PHP|" + N0(playerHp) + "|" + (downed ? "1" : "0"));
+                    net.Send("PHP|" + N0(playerHp) + "|" + (downed ? "1" : "0") +
+                        "|" + N(playerPos.x) + "|" + N(playerPos.z) +
+                        "|" + N(CurrentYawDelta));
                 if (IsVersus)
                     net.Send("POS|" + N(CurrentYawDelta) + "|" +
                         N0(playerHp) + "|" + VersusRound);

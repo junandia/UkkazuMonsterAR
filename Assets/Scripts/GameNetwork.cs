@@ -170,6 +170,17 @@ namespace UkkazuMonsterAR
                         TryF(parts[1], out float partnerHp))
                     {
                         partnerHpValue = Mathf.Clamp(partnerHp, 0f, 100f);
+                        // Posisi virtual kawan (field opsional; pesan
+                        // lama tanpa posisi tetap diterima).
+                        if (parts.Length >= 5 &&
+                            TryF(parts[3], out float px) &&
+                            TryF(parts[4], out float pz))
+                        {
+                            partnerPos = new Vector3(
+                                Mathf.Clamp(px, -8f, 8f), 1.6f,
+                                Mathf.Clamp(pz, -8f, 8f));
+                            partnerPosKnown = true;
+                        }
                         // Cadangan bila pesan DOWN/REVIVE hilang di UDP.
                         bool partnerIsDown = parts[2] == "1";
                         if (partnerIsDown && !partnerDowned && Playing)
@@ -179,6 +190,33 @@ namespace UkkazuMonsterAR
                         }
                         else if (!partnerIsDown && partnerDowned && !downed)
                             partnerDowned = false;
+                        RefreshHud();
+                    }
+                    break;
+
+                case "BREAK": // host: jeda antar-wave, client menunggu
+                    if (Mode == GameMode.CoopClient && Playing)
+                    {
+                        waveBreak = true;
+                        SpawnSafeZone();
+                        breakText.text =
+                            "WAVE BERSIH!\n\nIstirahat sebentar.\n" +
+                            "Menunggu host menekan LANJUT...";
+                        breakButton.gameObject.SetActive(false);
+                        breakPanel.SetActive(true);
+                        breakPanel.transform.SetAsLastSibling();
+                    }
+                    break;
+
+                case "WAVE": // host lanjut wave berikutnya
+                    if (Mode == GameMode.CoopClient && Playing)
+                    {
+                        waveBreak = false;
+                        breakPanel.SetActive(false);
+                        if (parts.Length >= 2 &&
+                            TryI(parts[1], out int nextWave))
+                            wave = nextWave;
+                        ShowMessage("Wave " + wave + "!", 2.5f);
                         RefreshHud();
                     }
                     break;

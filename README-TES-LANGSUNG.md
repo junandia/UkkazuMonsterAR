@@ -173,3 +173,36 @@ atau satu HP jadi hotspot dan HP lain ikut hotspot itu. Matikan VPN di kedua HP.
 - [ ] Menu utama (judul kiri, tombol mode kanan besar, satu aksi utama
   teal), jeda, dan game over: semua tombol sekali tekan kena.
 - [ ] Main 5 menit: jempol tidak pegal, tidak ada elemen mengganggu bidikan.
+
+### Yang perlu dicek setelah paket wajib + kejar/sembunyi (2026-12-24)
+- [ ] Main pertama: kartu Cara Main + Keamanan tampil sekali, LANJUT dua
+  halaman, lalu game mulai. Main berikutnya langsung mulai; kartu bisa
+  dibuka lagi dari menu CARA MAIN + KEAMANAN.
+- [ ] PENGATURAN dari menu dan dari jeda: sensitivitas gyro/seret terasa
+  berubah, ukuran tombol kecil/sedang/besar, mode kidal mencerminkan
+  TEMBAK/RELOAD ke kiri dan slot senjata ke kanan, getar/suara,
+  deteksi langkah nyala/mati. Tutup-buka game: pengaturan tersimpan.
+- [ ] Wave bersih: panel jeda antar-wave muncul (ringkasan + HP +15),
+  tombol LANJUT WAVE BERIKUTNYA bekerja, hitung mundur otomatis 10 detik
+  bisa dilewati. Co-op: client melihat panel menunggu host.
+- [ ] Langkah maju: melangkah fisik ke arah hadap membuat monster
+  membesar/lebih dekat, indikator "Langkah" di kiri atas bertambah.
+  Berbalik lalu melangkah menjauh: monster mengecil. Goyangan tangan
+  biasa tidak menambah langkah terus-menerus.
+- [ ] Batas area: melangkah terus satu arah sampai peringatan
+  "Batas area main" — pemain virtual berhenti di radius 6 m.
+- [ ] Kejar: monster terus mendekati posisi terbarumu (Kilat zig-zag
+  cepat, Guntur lambat, Senja mengitari, Bara lambat). Indikator kiri
+  atas menunjukkan "mengejar Xm", merah "AWAS!" saat sangat dekat.
+- [ ] Sembunyi: menjauh + monster keluar bidang pandang >3 detik ->
+  pesan "kehilangan jejakmu", monster bergerak ke posisi terakhir dan
+  berputar mencari, tidak menyerang. Menembak atau mendekat lagi ->
+  "menemukanmu lagi" dan mengejar kembali.
+- [ ] Zona aman: lingkaran hijau sesudah wave; berdiri di dalamnya
+  monster melambat dan tidak menyerang, indikator "ZONA AMAN".
+- [ ] Co-op: monster mengejar pemain terdekat (host/kawan), jeda wave
+  sinkron. Versus tidak berubah (tanpa monster, tanpa langkah).
+- Catatan jujur: belum ada pelacakan posisi ARCore dan sembunyi di
+  balik dinding/furnitur asli belum bisa — arah langkah = arah hadap,
+  sembunyi = memutus garis pandang virtual + menjauh. ARCore occlusion
+  fase berikutnya.
