@@ -211,3 +211,20 @@ atau satu HP jadi hotspot dan HP lain ikut hotspot itu. Matikan VPN di kedua HP.
   Di HP lawan avatar merunduk di balik penghalang virtual; tembakan yang
   mengenai saat berlindung tampil "TERBLOKIR", HP tidak berkurang.
   Dinding asli BELUM melindungi (belum ARCore occlusion).
+
+### Yang perlu dicek setelah perbaikan mati tanpa terlihat (2026-12-24)
+- [ ] Monster spawn selalu di depan-samping arah pandang (tidak di
+  belakang persis): putar badan mencari, monster ketemu lewat kompas.
+- [ ] Monster di luar pandangan >4 detik: panah oranye + pesan arah
+  ("di belakangmu — ikuti panah oranye") + suara peringatan.
+- [ ] Serangan monster beraba-aba ±0,7 detik (boss 1,1 detik): monster
+  berkedip, panah arah + suara, menjauh saat aba-aba = tidak kena.
+- [ ] Dikeroyok banyak monster: HP tidak habis seketika (jeda kebal
+  singkat sesudah kena); serangan dari belakang damage-nya kecil dan
+  ada pesan "menyerang dari belakang — berbalik!".
+- [ ] Monster tidak masuk menembus kamera: mendekat sampai jarak serang
+  lalu berhenti terlihat di depan, tidak hilang di dalam layar.
+- [ ] Mati: layar game over menyebut penyebab, mis. "Kamu tumbang
+  diserang Guntur dari belakang."
+- [ ] Bom power-up hanya mengenai monster dekat ledakan (radius 6 m),
+  monster jauh tidak tiba-tiba mati.

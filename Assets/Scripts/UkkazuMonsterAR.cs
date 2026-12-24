@@ -29,6 +29,7 @@ namespace UkkazuMonsterAR
         public float lastNetSeen;          // terakhir dikirim host (replica)
         public float height = 1.6f;        // tinggi visual (bidik & popup)
         float attackTimer, zigSeed, baseY;
+        float windupTimer; bool winding; // aba-aba sebelum damage masuk
         // Kejar/sembunyi: mengejar posisi pemain terbaru; bila pemain
         // menjauh + keluar bidang pandang beberapa detik, monster
         // kehilangan jejak dan mencari di posisi terakhir terlihat.
@@ -140,6 +141,8 @@ namespace UkkazuMonsterAR
                 }
             }
 
+            if (winding && dist > attackRange + 0.7f)
+                winding = false; // pemain menjauh: aba-aba batal
             Vector3 goal = searching ? lastSeenPos : chasePos;
             float goalDist = FlatDist(transform.position, goal);
             float speedMul = searching ? 0.55f : game.ChaseSpeedMul(this, dist);
@@ -195,17 +198,45 @@ namespace UkkazuMonsterAR
 
         void TryAttack(Game game, Vector3 playerPos)
         {
-            float dist = Vector3.Distance(
-                new Vector3(transform.position.x, 0, transform.position.z),
-                new Vector3(playerPos.x, 0, playerPos.z));
+            float dist = FlatDist(transform.position, playerPos);
             attackTimer -= Time.deltaTime;
+            // Jangan menembus kamera pemain: monster yang terlalu dekat
+            // (pemain melangkah masuk) didorong keluar ke jarak serang,
+            // supaya tetap terlihat, tidak hilang di dalam kamera.
+            if (dist < 1.55f && dist > 0.01f)
+            {
+                Vector3 away = transform.position - playerPos;
+                away.y = 0f; away.Normalize();
+                Vector3 pushed = playerPos + away * 1.55f;
+                pushed.y = transform.position.y;
+                transform.position = pushed;
+                dist = 1.55f;
+            }
+            if (winding)
+            {
+                windupTimer -= Time.deltaTime;
+                FaceTowards(playerPos);
+                if (windupTimer <= 0f)
+                {
+                    winding = false;
+                    attackTimer = 1.9f;
+                    // Damage hanya bila pemain masih dalam jangkauan:
+                    // menjauh saat aba-aba = serangan meleset.
+                    if (dist <= attackRange + 0.7f &&
+                        (replica || game.IsLocalChaseTarget(playerPos)))
+                        game.DamagePlayer(damage, null,
+                            transform.position, this);
+                }
+                return;
+            }
             if (dist <= attackRange + 0.2f && attackTimer <= 0f)
             {
-                attackTimer = 1.5f;
-                // Di host co-op, monster yang mengejar kawan tidak
-                // melukai host; replica di HP kawan yang menyerang dia.
-                if (replica || game.IsLocalChaseTarget(playerPos))
-                    game.DamagePlayer(damage, null, transform.position, this);
+                // Aba-aba dulu (boss lebih lama): panah arah + suara +
+                // kedip, pemain sempat berbalik/menjauh sebelum kena.
+                winding = true;
+                windupTimer = type == MonsterType.Boss ? 1.1f : 0.7f;
+                Flash();
+                game.OnMonsterWindup(this);
             }
         }
     }
@@ -360,6 +391,8 @@ namespace UkkazuMonsterAR
         float opponentFlashTimer, avatarFallTimer, hurtDirTimer, hurtDirAngle;
         float monsterDirTimer, monsterDirAngle;
         Monster lastAttacker;
+        float monsterDamageImmuneUntil, unseenWarnTimer;
+        string lastDamageCause = "";
         Renderer[] opponentRenderers;
         Color[] opponentColors;
 
@@ -813,6 +846,33 @@ namespace UkkazuMonsterAR
             if (recentStepRate > 1.6f && dist > 3f) mul = 1.25f;
             if (dist > 9f) mul *= 1.3f; // jangan tertinggal jauh
             return mul;
+        }
+
+        // Aba-aba serangan monster: panah arah + suara sebelum damage,
+        // terutama penting bila monster di belakang/luar pandangan.
+        public void OnMonsterWindup(Monster m)
+        {
+            if (PlayerCamera == null) return;
+            Vector3 to = m.transform.position -
+                PlayerCamera.transform.position;
+            float bearing = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
+            monsterDirAngle = Mathf.DeltaAngle(
+                PlayerCamera.transform.eulerAngles.y, bearing);
+            monsterDirTimer = 1.6f;
+            lastAttacker = m;
+            Play(hurtClip);
+            if (Mathf.Abs(monsterDirAngle) > 60f)
+                ShowMessage(MonsterName(m.type) +
+                    " menyerang dari " + DirectionWord(monsterDirAngle) +
+                    " — berbalik!", 1.6f);
+        }
+
+        static string DirectionWord(float relDeg)
+        {
+            float a = Mathf.Abs(relDeg);
+            if (a > 135f) return "belakang";
+            if (a > 60f) return relDeg > 0f ? "kanan" : "kiri";
+            return "depan";
         }
 
         public void OnMonsterLostPlayer(Monster m)
@@ -2101,6 +2161,7 @@ namespace UkkazuMonsterAR
             waitingForPeer = false;
             ClearField();
             playerHp = 100f; score = 0; wave = 0; kills = 0;
+            lastDamageCause = ""; monsterDamageImmuneUntil = 0f;
             versusWins = 0; opponentWins = 0; opponentHp = 100f;
             nextMonsterId = 1; toSpawn = 0;
             downed = false; partnerDowned = false; gameOverShown = false;
@@ -2223,7 +2284,7 @@ namespace UkkazuMonsterAR
             }
             overText.text = IsVersus
                 ? $"{title}\n\nSkor ronde: {versusWins} - {opponentWins}"
-                : $"{title}\n\nSkor: {score}\nWave: {wave}   Monster kalah: {kills}\nSkor tertinggi: {best}";
+                : $"{title}\n\n{lastDamageCause}\nSkor: {score}\nWave: {wave}   Monster kalah: {kills}\nSkor tertinggi: {best}";
             overPanel.SetActive(true);
             hudPanel.SetActive(false);
         }
@@ -2468,16 +2529,26 @@ namespace UkkazuMonsterAR
 
         void SpawnFromWave()
         {
-            float angle = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
-            float radius = UnityEngine.Random.Range(4.5f, 7.5f);
+            // Spawn di depan-samping arah pandang pemain (maks ±70
+            // derajat), TIDAK di belakang: monster yang tidak pernah
+            // terlihat tapi menyerang dari belakang membuat pemain
+            // mati tanpa tahu sebabnya.
+            float camYaw = PlayerCamera != null
+                ? PlayerCamera.transform.eulerAngles.y * Mathf.Deg2Rad
+                : 0f;
+            float offset = UnityEngine.Random.Range(-70f, 70f) *
+                Mathf.Deg2Rad;
+            // Konvensi posisi: x=sin, z=cos untuk yaw kamera.
+            float angle = camYaw + offset;
+            float radius = UnityEngine.Random.Range(5.5f, 8f);
             bool bossWave = wave % 5 == 0 && !bossSpawned;
             var type = bossWave ? MonsterType.Boss
                 : (MonsterType)UnityEngine.Random.Range(0, 3);
             if (bossWave) bossSpawned = true;
             float y = type == MonsterType.Flyer ? 0.9f
                 : type == MonsterType.Boss ? 0.6f : 0f;
-            var pos = new Vector3(playerPos.x + Mathf.Cos(angle) * radius, y,
-                playerPos.z + Mathf.Sin(angle) * radius);
+            var pos = new Vector3(playerPos.x + Mathf.Sin(angle) * radius, y,
+                playerPos.z + Mathf.Cos(angle) * radius);
             SpawnMonster(type, pos);
         }
 
@@ -2653,9 +2724,13 @@ namespace UkkazuMonsterAR
             else
             {
                 ShowMessage("BOOM!", 1.6f);
+                // Bom hanya mengenai monster dekat ledakan, bukan semua
+                // monster di peta (yang jauh tidak terlihat tiba-tiba mati).
                 var list = new List<Monster>(monsters.Values);
                 foreach (var m in list)
-                    DamageMonster(m, 60f, false);
+                    if (Vector3.Distance(m.transform.position,
+                            pu.transform.position) <= 6f)
+                        DamageMonster(m, 60f, false);
             }
             powerUps.Remove(pu);
             Destroy(pu.gameObject);
@@ -2912,6 +2987,44 @@ namespace UkkazuMonsterAR
             if (waveBreak) return;
             if (attacker != null && PlayerInSafeZoneNow) return;
             if (IsVersus && Time.time < versusInvulnUntil) return;
+            if (attacker != null)
+            {
+                // Jeda kebal singkat sesudah kena monster: damage banyak
+                // monster sekaligus tidak menumpuk membunuh seketika.
+                if (Time.time < monsterDamageImmuneUntil)
+                {
+                    // Panah arah tetap diperbarui walau damage ditahan.
+                    if (attackerPos.HasValue && PlayerCamera != null)
+                    {
+                        Vector3 t2 = attackerPos.Value -
+                            PlayerCamera.transform.position;
+                        monsterDirAngle = Mathf.DeltaAngle(
+                            PlayerCamera.transform.eulerAngles.y,
+                            Mathf.Atan2(t2.x, t2.z) * Mathf.Rad2Deg);
+                        monsterDirTimer = 1.5f;
+                        lastAttacker = attacker;
+                    }
+                    return;
+                }
+                float rel = 0f;
+                if (attackerPos.HasValue && PlayerCamera != null)
+                {
+                    Vector3 t3 = attackerPos.Value -
+                        PlayerCamera.transform.position;
+                    rel = Mathf.DeltaAngle(
+                        PlayerCamera.transform.eulerAngles.y,
+                        Mathf.Atan2(t3.x, t3.z) * Mathf.Rad2Deg);
+                }
+                bool fromBehind = Mathf.Abs(rel) > 90f;
+                // Serangan dari belakang dibatasi + jeda kebal lebih
+                // lama: pemain harus sempat berbalik, tidak mati buta.
+                if (fromBehind) dmg = Mathf.Min(dmg, 8f);
+                monsterDamageImmuneUntil = Time.time +
+                    (fromBehind ? 1.1f : 0.65f);
+                lastDamageCause = "Kamu tumbang diserang " +
+                    MonsterName(attacker.type) + " dari " +
+                    DirectionWord(rel) + ".";
+            }
             playerHp -= dmg;
             Play(hurtClip);
             if (vibrateOn) Handheld.Vibrate();
@@ -3242,6 +3355,41 @@ namespace UkkazuMonsterAR
                 ? new Color(1f, 0.45f, 0.35f) : Color.white;
         }
 
+        // Monster hidup terdekat di luar bidang pandang terlalu lama:
+        // petunjuk arah berkala (panah + suara) supaya bisa ditemukan,
+        // bukan tiba-tiba menyerang dari belakang tanpa tanda.
+        void UpdateUnseenMonsterWarning()
+        {
+            if (!Playing || IsVersus || waveBreak || PlayerCamera == null)
+                return;
+            Monster nearest = null; float best = float.MaxValue;
+            foreach (var m in monsters.Values)
+            {
+                float d = Vector3.Distance(m.transform.position,
+                    PlayerCamera.transform.position);
+                if (d < best) { best = d; nearest = m; }
+            }
+            if (nearest == null) { unseenWarnTimer = 0f; return; }
+            Vector3 to = nearest.transform.position -
+                PlayerCamera.transform.position;
+            float rel = Mathf.DeltaAngle(
+                PlayerCamera.transform.eulerAngles.y,
+                Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg);
+            if (Mathf.Abs(rel) <= 55f) { unseenWarnTimer = 0f; return; }
+            unseenWarnTimer += Time.deltaTime;
+            if (unseenWarnTimer > 4f)
+            {
+                unseenWarnTimer = 0f;
+                monsterDirAngle = rel;
+                monsterDirTimer = 1.6f;
+                lastAttacker = nearest;
+                Play(powerClip);
+                ShowMessage(MonsterName(nearest.type) + " di " +
+                    DirectionWord(rel) + "mu — ikuti panah oranye!",
+                    2f);
+            }
+        }
+
         void Update()
         {
             ApplySafeArea();
@@ -3249,6 +3397,7 @@ namespace UkkazuMonsterAR
             UpdateCover();
             UpdateLook();
             UpdateMonsterStateHud();
+            UpdateUnseenMonsterWarning();
             UpdateWebcamQuad();
             UpdateCompassAndCrosshair();
             if (hitmarkerTimer > 0f && hitmarkerGroup != null)
@@ -3344,7 +3493,13 @@ namespace UkkazuMonsterAR
                 // Hanya bila monster di luar bidang pandang tengah
                 // (atau jauh di atas pandangan: Flyer/boss).
                 var mc = MonsterOrange;
-                mc.a = Mathf.Abs(monsterRawAngle) <= 35f && !monsterAbove
+                float attackerDist = lastAttacker != null
+                    ? Vector3.Distance(lastAttacker.transform.position,
+                        PlayerCamera.transform.position) : 99f;
+                // Tampil bila di luar bidang pandang tengah, di atas,
+                // atau sangat dekat (bisa di bawah/di dalam kamera).
+                mc.a = Mathf.Abs(monsterRawAngle) <= 35f && !monsterAbove &&
+                        attackerDist > 2.4f
                     ? 0f
                     : Mathf.Clamp01(monsterDirTimer / 1.5f) * 0.95f;
                 monsterDirImg.color = mc;
