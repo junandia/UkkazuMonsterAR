@@ -134,7 +134,7 @@ namespace UkkazuMonsterAR
             if (dist <= attackRange + 0.2f && attackTimer <= 0f)
             {
                 attackTimer = 1.5f;
-                game.DamagePlayer(damage);
+                game.DamagePlayer(damage, null, transform.position, this);
             }
         }
     }
@@ -281,6 +281,8 @@ namespace UkkazuMonsterAR
         float opponentHp = 100f, opponentYawDelta;
         // Efek damage PVP: flash avatar, avatar tumbang, indikator arah.
         float opponentFlashTimer, avatarFallTimer, hurtDirTimer, hurtDirAngle;
+        float monsterDirTimer, monsterDirAngle;
+        Monster lastAttacker;
         Renderer[] opponentRenderers;
         Color[] opponentColors;
 
@@ -288,6 +290,7 @@ namespace UkkazuMonsterAR
         WebCamTexture webcam;
         GameObject webcamQuad;
         int webcamQuadW, webcamQuadH, webcamQuadRot;
+        float webcamQuadAspect;
         float yaw, pitch, yawOffset, startYaw;
         bool gyroOn, calibrated;
         Quaternion smoothedRot;
@@ -305,7 +308,7 @@ namespace UkkazuMonsterAR
         Text slot1Text, slot2Text, hpNumberText;
         Image hpFill, damageFlash, crosshairRing, slot1Img, slot2Img;
         Image opponentHpFill, opponentHpBg;
-        Text damageDirText;
+        Text damageDirText, monsterDirText;
         Button reviveButton, cancelButton;
         InputField ipInput;
         AudioSource audioSource;
@@ -327,11 +330,13 @@ namespace UkkazuMonsterAR
         {
             Instance = this;
             Screen.sleepTimeout = SleepTimeout.NeverSleep;
-            Screen.orientation = ScreenOrientation.Portrait;
-            Screen.autorotateToPortrait = true;
+            // Landscape penuh ala shooter mobile (PUBG): kunci landscape,
+            // autorotate hanya kiri/kanan, portrait mati.
+            Screen.orientation = ScreenOrientation.LandscapeLeft;
+            Screen.autorotateToPortrait = false;
             Screen.autorotateToPortraitUpsideDown = false;
-            Screen.autorotateToLandscapeLeft = false;
-            Screen.autorotateToLandscapeRight = false;
+            Screen.autorotateToLandscapeLeft = true;
+            Screen.autorotateToLandscapeRight = true;
             BuildCamera();
             BuildAudio();
             BuildUI();
@@ -353,8 +358,9 @@ namespace UkkazuMonsterAR
             PlayerCamera = camGo.AddComponent<Camera>();
             PlayerCamera.clearFlags = CameraClearFlags.SolidColor;
             PlayerCamera.backgroundColor = Color.black;
-            // 62 derajat: 70 di portrait terlalu lebar vertikal, bikin pusing.
-            PlayerCamera.fieldOfView = 62f;
+            // 65 derajat vertikal di landscape: pandangan lebar ala
+            // shooter mobile, tapi tidak selebar yang bikin pusing.
+            PlayerCamera.fieldOfView = 65f;
             PlayerCamera.nearClipPlane = 0.05f;
             PlayerCamera.farClipPlane = 100f;
             camGo.AddComponent<AudioListener>();
@@ -403,8 +409,8 @@ namespace UkkazuMonsterAR
             UpdateWebcamQuad();
         }
 
-        // Umpan kamera portrait yang benar: hormati videoRotationAngle
-        // (sensor HP biasanya landscape, tanpa ini gambar miring 90 derajat)
+        // Umpan kamera landscape yang benar: hormati videoRotationAngle
+        // (berubah mengikuti orientasi layar; tanpa ini gambar miring)
         // dan crop-to-fill menjaga aspek (tanpa ini gambar memanjang).
         void UpdateWebcamQuad()
         {
@@ -413,9 +419,12 @@ namespace UkkazuMonsterAR
             int w = webcam.width, hgt = webcam.height;
             if (w < 16 || hgt < 16) return;
             int rot = webcam.videoRotationAngle;
-            if (w == webcamQuadW && hgt == webcamQuadH && rot == webcamQuadRot)
+            float aspectNow = PlayerCamera.aspect;
+            if (w == webcamQuadW && hgt == webcamQuadH && rot == webcamQuadRot &&
+                Mathf.Abs(aspectNow - webcamQuadAspect) < 0.01f)
                 return;
             webcamQuadW = w; webcamQuadH = hgt; webcamQuadRot = rot;
+            webcamQuadAspect = aspectNow;
 
             bool rotated = rot == 90 || rot == 270;
             float texAspect = rotated ? (float)hgt / w : (float)w / hgt;
@@ -513,8 +522,14 @@ namespace UkkazuMonsterAR
                 if (dragging)
                 {
                     Vector2 d = dragPos.Value - lastDrag;
-                    // Abaikan seretan yang mulai dari tombol tembak (kanan bawah).
-                    if (!(lastDrag.x > Screen.width * 0.62f && lastDrag.y < Screen.height * 0.38f))
+                    // Abaikan seretan dari zona tombol: tembak/reload
+                    // kanan bawah dan slot senjata kiri bawah.
+                    bool onButtons =
+                        (lastDrag.x > Screen.width * 0.70f &&
+                         lastDrag.y < Screen.height * 0.46f) ||
+                        (lastDrag.x < Screen.width * 0.32f &&
+                         lastDrag.y < Screen.height * 0.22f);
+                    if (!onButtons)
                     {
                         yaw += d.x * 0.14f;
                         pitch = Mathf.Clamp(pitch - d.y * 0.14f, -55f, 55f);
@@ -757,11 +772,11 @@ namespace UkkazuMonsterAR
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
             var scaler = canvasGo.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(720f, 1280f);
+            scaler.referenceResolution = new Vector2(1280f, 720f);
             scaler.matchWidthOrHeight = 0.5f;
             canvasGo.AddComponent<GraphicRaycaster>();
 
-            // --- HUD gaya shooter mobile (semi-transparan, portrait) ---
+            // --- HUD gaya shooter mobile (semi-transparan, landscape) ---
             hudPanel = MakePanel("HUD", new Color(0, 0, 0, 0));
             hudPanel.GetComponent<Image>().raycastTarget = false;
 
@@ -789,8 +804,8 @@ namespace UkkazuMonsterAR
             // Kompas arah di atas tengah.
             compassText = MakeText(hudPanel.transform, "N", 26,
                 new Color(1f, 1f, 1f, 0.9f),
-                new Vector2(0.2f, 1f), new Vector2(0.8f, 1f),
-                new Vector2(0, -58), new Vector2(0, -14));
+                new Vector2(0.32f, 1f), new Vector2(0.68f, 1f),
+                new Vector2(0, -52), new Vector2(0, -12));
             // Bar HP lawan (versus saja) di bawah kompas.
             var oppBgGo = new GameObject("OpponentHpBg");
             oppBgGo.transform.SetParent(hudPanel.transform, false);
@@ -798,10 +813,10 @@ namespace UkkazuMonsterAR
             opponentHpBg.color = new Color(0, 0, 0, 0.5f);
             opponentHpBg.raycastTarget = false;
             var oppBgRt = oppBgGo.GetComponent<RectTransform>();
-            oppBgRt.anchorMin = new Vector2(0.3f, 1f);
-            oppBgRt.anchorMax = new Vector2(0.7f, 1f);
-            oppBgRt.offsetMin = new Vector2(0, -88);
-            oppBgRt.offsetMax = new Vector2(0, -64);
+            oppBgRt.anchorMin = new Vector2(0.38f, 1f);
+            oppBgRt.anchorMax = new Vector2(0.62f, 1f);
+            oppBgRt.offsetMin = new Vector2(0, -80);
+            oppBgRt.offsetMax = new Vector2(0, -58);
             var oppGo = new GameObject("OpponentHpFill");
             oppGo.transform.SetParent(oppBgGo.transform, false);
             opponentHpFill = oppGo.AddComponent<Image>();
@@ -820,27 +835,34 @@ namespace UkkazuMonsterAR
                 new Color(1f, 0.2f, 0.15f, 0f),
                 new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
                 new Vector2(-45, 105), new Vector2(45, 195));
+            // Panah alert monster penyerang: lebih kecil + oranye,
+            // mengelilingi crosshair menunjuk arah monster yang
+            // baru menyerang, supaya pemain tahu harus menoleh ke mana.
+            monsterDirText = MakeText(hudPanel.transform, "\u25B2", 36,
+                new Color(1f, 0.55f, 0.1f, 0f),
+                new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(-30, 88), new Vector2(30, 148));
             // Skor/wave/kill ringkas kiri atas.
             scoreText = MakeText(hudPanel.transform, "Skor 0", 28, Color.white,
-                new Vector2(0f, 1f), new Vector2(0.45f, 1f),
+                new Vector2(0f, 1f), new Vector2(0.30f, 1f),
                 new Vector2(16, -52), new Vector2(0, -12), TextAnchor.MiddleLeft);
             waveText = MakeText(hudPanel.transform, "Wave 1", 24,
                 new Color(1f, 0.85f, 0.4f, 0.95f),
-                new Vector2(0f, 1f), new Vector2(0.45f, 1f),
+                new Vector2(0f, 1f), new Vector2(0.30f, 1f),
                 new Vector2(16, -92), new Vector2(0, -54), TextAnchor.MiddleLeft);
             // Kill feed kecil di bawah skor.
             killFeedText = MakeText(hudPanel.transform, "", 24,
                 new Color(1f, 0.9f, 0.5f, 0.95f),
-                new Vector2(0f, 1f), new Vector2(0.7f, 1f),
+                new Vector2(0f, 1f), new Vector2(0.34f, 1f),
                 new Vector2(16, -132), new Vector2(0, -94), TextAnchor.MiddleLeft);
 
             // Banner pesan: di atas tengah, tidak menutupi crosshair lama.
             messageText = MakeText(hudPanel.transform, "", 36,
                 new Color(1f, 0.9f, 0.3f),
-                new Vector2(0.05f, 0.74f), new Vector2(0.95f, 0.84f),
+                new Vector2(0.2f, 0.76f), new Vector2(0.8f, 0.87f),
                 Vector2.zero, Vector2.zero);
             statusText = MakeText(hudPanel.transform, "", 24, Color.white,
-                new Vector2(0.05f, 0.66f), new Vector2(0.95f, 0.73f),
+                new Vector2(0.2f, 0.68f), new Vector2(0.8f, 0.75f),
                 Vector2.zero, Vector2.zero);
 
             // Bar HP pemain di bawah tengah.
@@ -850,10 +872,10 @@ namespace UkkazuMonsterAR
             hpBgImg.color = new Color(0, 0, 0, 0.5f);
             hpBgImg.raycastTarget = false;
             var hpBgRt = hpBg.GetComponent<RectTransform>();
-            hpBgRt.anchorMin = new Vector2(0.24f, 0f);
-            hpBgRt.anchorMax = new Vector2(0.76f, 0f);
-            hpBgRt.offsetMin = new Vector2(0, 34);
-            hpBgRt.offsetMax = new Vector2(0, 62);
+            hpBgRt.anchorMin = new Vector2(0.37f, 0f);
+            hpBgRt.anchorMax = new Vector2(0.63f, 0f);
+            hpBgRt.offsetMin = new Vector2(0, 26);
+            hpBgRt.offsetMax = new Vector2(0, 50);
             var hpGo = new GameObject("HpFill");
             hpGo.transform.SetParent(hpBg.transform, false);
             hpFill = hpGo.AddComponent<Image>();
@@ -865,23 +887,23 @@ namespace UkkazuMonsterAR
             hpRt.anchorMin = Vector2.zero; hpRt.anchorMax = Vector2.one;
             hpRt.offsetMin = new Vector2(3, 3); hpRt.offsetMax = new Vector2(-3, -3);
             hpNumberText = MakeText(hudPanel.transform, "100", 24, Color.white,
-                new Vector2(0.24f, 0f), new Vector2(0.76f, 0f),
-                new Vector2(0, 62), new Vector2(0, 94));
+                new Vector2(0.37f, 0f), new Vector2(0.63f, 0f),
+                new Vector2(0, 50), new Vector2(0, 80));
 
             // Amunisi besar kanan bawah + nama senjata/mode.
             ammoText = MakeText(hudPanel.transform, "12", 64, Color.white,
-                new Vector2(0.58f, 0f), new Vector2(1f, 0f),
-                new Vector2(0, 318), new Vector2(-28, 398),
+                new Vector2(0.68f, 0f), new Vector2(1f, 0f),
+                new Vector2(0, 252), new Vector2(-36, 332),
                 TextAnchor.MiddleRight);
             weaponText = MakeText(hudPanel.transform, "Pistol - Semi", 24,
                 new Color(1f, 1f, 1f, 0.85f),
-                new Vector2(0.58f, 0f), new Vector2(1f, 0f),
-                new Vector2(0, 286), new Vector2(-28, 320),
+                new Vector2(0.68f, 0f), new Vector2(1f, 0f),
+                new Vector2(0, 332), new Vector2(-36, 364),
                 TextAnchor.MiddleRight);
 
             // Slot senjata 1/2 di kiri bawah, ketuk untuk ganti.
-            slot1Img = MakeSlot(0, new Vector2(118f, 118f), out slot1Text);
-            slot2Img = MakeSlot(1, new Vector2(118f, 252f), out slot2Text);
+            slot1Img = MakeSlot(0, new Vector2(112f, 78f), out slot1Text);
+            slot2Img = MakeSlot(1, new Vector2(304f, 78f), out slot2Text);
 
             var flashGo = new GameObject("DamageFlash");
             flashGo.transform.SetParent(hudPanel.transform, false);
@@ -895,14 +917,14 @@ namespace UkkazuMonsterAR
             // Tombol tembak bundar besar kanan bawah; reload kecil di atasnya.
             MakeRoundButton(hudPanel.transform, "TEMBAK",
                 new Color(0.85f, 0.2f, 0.15f, 0.55f),
-                new Vector2(1f, 0f), new Vector2(-150f, 165f), 210f, Shoot, 32);
+                new Vector2(1f, 0f), new Vector2(-140f, 150f), 190f, Shoot, 30);
             MakeRoundButton(hudPanel.transform, "RELOAD",
                 new Color(0.2f, 0.2f, 0.2f, 0.5f),
-                new Vector2(1f, 0f), new Vector2(-285f, 300f), 118f,
+                new Vector2(1f, 0f), new Vector2(-302f, 150f), 110f,
                 StartReload, 22);
             MakeRoundButton(hudPanel.transform, "II",
                 new Color(0f, 0f, 0f, 0.45f),
-                new Vector2(1f, 1f), new Vector2(-52f, -52f), 76f,
+                new Vector2(1f, 1f), new Vector2(-46f, -46f), 68f,
                 PauseGame, 28);
             reviveButton = MakeButton(hudPanel.transform, "REVIVE KAWAN!",
                 new Color(0.1f, 0.65f, 0.25f, 0.95f),
@@ -917,23 +939,23 @@ namespace UkkazuMonsterAR
 
             // --- MENU ---
             menuPanel = MakePanel("Menu", new Color(0.03f, 0.08f, 0.14f, 0.88f));
-            MakeText(menuPanel.transform, "UKKAZU\nMONSTER HUNTER AR", 58,
+            MakeText(menuPanel.transform, "UKKAZU MONSTER HUNTER AR", 52,
                 new Color(1f, 0.75f, 0.2f),
-                new Vector2(0.05f, 0.78f), new Vector2(0.95f, 0.98f),
+                new Vector2(0.05f, 0.85f), new Vector2(0.95f, 0.98f),
                 Vector2.zero, Vector2.zero);
             MakeText(menuPanel.transform,
                 "Monster muncul di ruanganmu lewat kamera HP.\n" +
                 "Arahkan crosshair, tekan TEMBAK. Perhatikan sekelilingmu!",
                 27, Color.white,
-                new Vector2(0.07f, 0.68f), new Vector2(0.93f, 0.78f),
+                new Vector2(0.15f, 0.75f), new Vector2(0.85f, 0.85f),
                 Vector2.zero, Vector2.zero);
-            float y = 0.615f;
+            float y = 0.72f;
             void MenuBtn(string label, Color c, Action a)
             {
                 MakeButton(menuPanel.transform, label, c,
-                    new Vector2(0.14f, y - 0.062f), new Vector2(0.86f, y),
-                    Vector2.zero, Vector2.zero, a, 32);
-                y -= 0.075f;
+                    new Vector2(0.28f, y - 0.068f), new Vector2(0.72f, y),
+                    Vector2.zero, Vector2.zero, a, 30);
+                y -= 0.082f;
             }
             MenuBtn("MAIN SENDIRI", new Color(0.85f, 0.45f, 0.1f), () => StartGame(GameMode.Single));
             MenuBtn("HOST CO-OP (2 HP)", new Color(0.1f, 0.55f, 0.3f), () => StartGame(GameMode.CoopHost));
@@ -949,8 +971,8 @@ namespace UkkazuMonsterAR
             ipInput = ipGo.AddComponent<InputField>();
             ipInput.targetGraphic = ipImg;
             var ipRt = ipGo.GetComponent<RectTransform>();
-            ipRt.anchorMin = new Vector2(0.14f, y - 0.055f);
-            ipRt.anchorMax = new Vector2(0.86f, y);
+            ipRt.anchorMin = new Vector2(0.28f, y - 0.06f);
+            ipRt.anchorMax = new Vector2(0.72f, y);
             ipRt.offsetMin = Vector2.zero; ipRt.offsetMax = Vector2.zero;
             var ipText = MakeText(ipGo.transform, "", 28, Color.black,
                 Vector2.zero, Vector2.one, new Vector2(14, 0), new Vector2(-14, 0),
@@ -964,11 +986,11 @@ namespace UkkazuMonsterAR
             ipInput.textComponent = ipText;
             ipInput.placeholder = ipPlaceholder;
             ipInput.contentType = InputField.ContentType.Standard;
-            y -= 0.068f;
+            y -= 0.075f;
 
             menuInfoText = MakeText(menuPanel.transform, "", 25,
                 new Color(0.75f, 0.9f, 1f),
-                new Vector2(0.07f, 0.015f), new Vector2(0.93f, y),
+                new Vector2(0.15f, 0.015f), new Vector2(0.85f, y),
                 Vector2.zero, Vector2.zero);
 
             // --- PAUSE ---
@@ -976,14 +998,14 @@ namespace UkkazuMonsterAR
             MakeText(pausePanel.transform, "JEDA", 56, Color.white,
                 new Vector2(0.1f, 0.68f), new Vector2(0.9f, 0.8f), Vector2.zero, Vector2.zero);
             MakeButton(pausePanel.transform, "LANJUT", new Color(0.1f, 0.55f, 0.3f),
-                new Vector2(0.18f, 0.54f), new Vector2(0.82f, 0.62f),
+                new Vector2(0.34f, 0.54f), new Vector2(0.66f, 0.62f),
                 Vector2.zero, Vector2.zero, ResumeGame, 34);
             MakeButton(pausePanel.transform, "SUARA: NYALA/MATI", new Color(0.3f, 0.3f, 0.3f),
-                new Vector2(0.18f, 0.43f), new Vector2(0.82f, 0.51f),
+                new Vector2(0.34f, 0.43f), new Vector2(0.66f, 0.51f),
                 Vector2.zero, Vector2.zero,
                 () => { soundOn = !soundOn; ShowMessage(soundOn ? "Suara nyala" : "Suara mati"); }, 30);
             MakeButton(pausePanel.transform, "KELUAR KE MENU", new Color(0.7f, 0.2f, 0.15f),
-                new Vector2(0.18f, 0.32f), new Vector2(0.82f, 0.4f),
+                new Vector2(0.34f, 0.32f), new Vector2(0.66f, 0.4f),
                 Vector2.zero, Vector2.zero, ShowMenu, 34);
 
             // --- GAME OVER ---
@@ -992,10 +1014,10 @@ namespace UkkazuMonsterAR
                 new Vector2(0.07f, 0.5f), new Vector2(0.93f, 0.85f),
                 Vector2.zero, Vector2.zero);
             MakeButton(overPanel.transform, "MAIN LAGI", new Color(0.85f, 0.45f, 0.1f),
-                new Vector2(0.18f, 0.36f), new Vector2(0.82f, 0.45f),
+                new Vector2(0.34f, 0.36f), new Vector2(0.66f, 0.45f),
                 Vector2.zero, Vector2.zero, () => StartGame(Mode), 36);
             MakeButton(overPanel.transform, "MENU", new Color(0.3f, 0.3f, 0.3f),
-                new Vector2(0.18f, 0.25f), new Vector2(0.82f, 0.34f),
+                new Vector2(0.34f, 0.25f), new Vector2(0.66f, 0.34f),
                 Vector2.zero, Vector2.zero, ShowMenu, 36);
         }
 
@@ -1841,7 +1863,8 @@ namespace UkkazuMonsterAR
             else RefreshHud();
         }
 
-        public void DamagePlayer(float dmg, float? fromAngleDeg = null)
+        public void DamagePlayer(float dmg, float? fromAngleDeg = null,
+            Vector3? attackerPos = null, Monster attacker = null)
         {
             if (!Playing || downed) return;
             if (IsVersus && Time.time < versusInvulnUntil) return;
@@ -1854,6 +1877,20 @@ namespace UkkazuMonsterAR
             {
                 hurtDirAngle = fromAngleDeg.Value;
                 hurtDirTimer = 0.9f;
+            }
+            if (attackerPos.HasValue && PlayerCamera != null)
+            {
+                // Panah alert monster: arah penyerang relatif pandangan
+                // (0=depan, +kanan, -kiri, ±180=belakang). Di co-op
+                // client, replica monster menyerang lokal sehingga
+                // panah ini juga tampil di HP client.
+                Vector3 to = attackerPos.Value -
+                    PlayerCamera.transform.position;
+                float bearing = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
+                monsterDirAngle = Mathf.DeltaAngle(
+                    PlayerCamera.transform.eulerAngles.y, bearing);
+                monsterDirTimer = 1.5f;
+                lastAttacker = attacker;
             }
             if (hpNumberText != null)
                 hpNumberText.color = new Color(1f, 0.35f, 0.3f);
@@ -2107,6 +2144,34 @@ namespace UkkazuMonsterAR
                 var dc = damageDirText.color;
                 dc.a = Mathf.Clamp01(hurtDirTimer / 0.9f);
                 damageDirText.color = dc;
+            }
+            if (monsterDirTimer > 0f && monsterDirText != null)
+            {
+                monsterDirTimer -= Time.deltaTime;
+                // Ikuti posisi penyerang terakhir selagi masih hidup,
+                // supaya panah tetap menunjuk monsternya saat bergerak.
+                if (lastAttacker != null && PlayerCamera != null)
+                {
+                    Vector3 to = lastAttacker.transform.position -
+                        PlayerCamera.transform.position;
+                    float bearing = Mathf.Atan2(to.x, to.z) *
+                        Mathf.Rad2Deg;
+                    monsterDirAngle = Mathf.DeltaAngle(
+                        PlayerCamera.transform.eulerAngles.y, bearing);
+                    // Flyer/boss di atas: panah didorong ke atas layar.
+                    if (to.y > 1.2f && Mathf.Abs(monsterDirAngle) < 60f)
+                        monsterDirAngle *= 0.35f;
+                }
+                var mrt = monsterDirText.GetComponent<RectTransform>();
+                float mrad = monsterDirAngle * Mathf.Deg2Rad;
+                mrt.anchoredPosition = new Vector2(
+                    Mathf.Sin(mrad) * 118f, Mathf.Cos(mrad) * 118f);
+                mrt.localRotation =
+                    Quaternion.Euler(0f, 0f, -monsterDirAngle);
+                var mc = monsterDirText.color;
+                mc.a = Mathf.Clamp01(monsterDirTimer / 1.5f);
+                monsterDirText.color = mc;
+                if (monsterDirTimer <= 0f) lastAttacker = null;
             }
             if (damageFlash != null)
             {

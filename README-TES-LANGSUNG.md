@@ -29,7 +29,7 @@ Bootstrap otomatis membuat kamera, menu, HUD, monster, senjata, dan gameplay.
    FBX monster di `Assets/Resources/Monsters/` otomatis diimpor sebagai animasi
    Legacy oleh postprocessor editor, jadi klip Walk/Flying bisa jalan dari kode.
 4. Buka scene `Assets/Scenes/Main.unity` (kalau belum terbuka).
-5. Menu atas: **Ukkazu > Siapkan Project Android** (mengatur portrait, package id,
+5. Menu atas: **Ukkazu > Siapkan Project Android** (mengatur landscape, package id,
    izin internet, dan memaksa impor ulang FBX monster).
 6. Colok HP Android (aktifkan **USB debugging**), lalu **File > Build And Run**.
    - Atau **Ukkazu > Build APK Tes** untuk membuat file APK, kirim ke HP, install manual.
@@ -57,7 +57,7 @@ sekeliling, klik tombol TEMBAK. (Kamera PC dipakai bila ada.)
   bar HP di bawah tengah, amunisi besar kanan bawah, tombol TEMBAK bundar,
   slot senjata 1/2 kiri bawah bisa diketuk, kill feed kiri atas.
 - Layar tidak lagi bikin pusing: pandangan halus saat HP digerakkan,
-  horizon tetap datar, umpan kamera portrait tidak miring/memanjang.
+  horizon tetap datar, umpan kamera tidak miring/memanjang.
 
 ## Cara tes 2 HP (multiplayer)
 Urutan penting: **host dulu, baru join.** Kedua HP harus di Wi-Fi yang sama,
@@ -133,3 +133,19 @@ atau satu HP jadi hotspot dan HP lain ikut hotspot itu. Matikan VPN di kedua HP.
   kualitas Wi-Fi/hotspot setempat.
 - Belum ada AdMob/Play Store di versi tes ini. Jangan klik iklan sendiri nanti saat rilis.
 - Perhatikan sekeliling saat main; jangan berjalan mundur mengejar monster.
+
+### Yang perlu dicek setelah perubahan landscape (2026-12-24)
+- Game langsung tampil **landscape** sejak menu, tidak balik portrait;
+  memutar HP ke sisi lain tetap landscape (kiri/kanan).
+- HUD ala shooter terbaca di landscape: crosshair tengah, kompas atas
+  tengah, skor/kill/wave kiri atas, jeda kanan atas, bar HP bawah tengah,
+  amunisi + tombol TEMBAK bundar kanan bawah, slot senjata 1/2 kiri bawah
+  berdampingan dan bisa diketuk, tidak ada elemen tumpang tindih.
+- Menu utama/host/join, jeda, dan game over rapi di landscape.
+- Umpan kamera landscape tegak, aspek utuh (tidak miring/memanjang),
+  horizon datar, pandangan halus tidak bikin pusing.
+- Build ulang cukup `git pull` lalu **File > Build And Run** — tidak perlu
+  menjalankan **Ukkazu > Siapkan Project Android** lagi.
+- Panah alert oranye kecil mengelilingi crosshair menunjuk arah monster
+  yang baru menyerangmu (termasuk boss Bara; di co-op tampil di kedua HP),
+  memudar ±1,5 detik — ikuti panahnya untuk menoleh ke penyerang.

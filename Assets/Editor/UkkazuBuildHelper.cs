@@ -16,7 +16,11 @@ namespace UkkazuMonsterAR.EditorTools
             PlayerSettings.productName = "Ukkazu Monster Hunter AR";
             PlayerSettings.SetApplicationIdentifier(
                 NamedBuildTarget.Android, "id.ukkazu.monsterar");
-            PlayerSettings.defaultInterfaceOrientation = UIOrientation.Portrait;
+            PlayerSettings.defaultInterfaceOrientation = UIOrientation.LandscapeLeft;
+            PlayerSettings.allowedAutorotateToPortrait = false;
+            PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
+            PlayerSettings.allowedAutorotateToLandscapeLeft = true;
+            PlayerSettings.allowedAutorotateToLandscapeRight = true;
             PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel24;
             PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevelAuto;
             PlayerSettings.Android.forceInternetPermission = true;
@@ -37,7 +41,7 @@ namespace UkkazuMonsterAR.EditorTools
             Debug.Log("Ukkazu: project siap. Colok HP (USB debugging), " +
                       "lalu menu Ukkazu > Build APK Tes, atau File > Build And Run.");
             EditorUtility.DisplayDialog("Ukkazu Monster Hunter AR",
-                "Project siap untuk Android (portrait, min API 24, izin internet).\n\n" +
+                "Project siap untuk Android (landscape, min API 24, izin internet).\n\n" +
                 "Berikutnya: colok HP dengan USB debugging, lalu " +
                 "Ukkazu > Build APK Tes, atau File > Build And Run.",
                 "OK");

@@ -28,7 +28,7 @@ Model monster dari pack [Quaternius](https://quaternius.com) berlisensi **CC0** 
 
 ## Cara Build (Unity)
 
-Project ini dibuat dengan **Unity 6.7 (6000.7.1f1)**, target Android portrait.
+Project ini dibuat dengan **Unity 6.7 (6000.7.1f1)**, target Android **landscape** (ala shooter mobile).
 
 1. Install Unity 6.7 lewat Unity Hub, tambahkan modul **Android Build Support** (+ OpenJDK, Android SDK & NDK Tools).
 2. Buka project ini dari Unity Hub (**Add project from disk**). Scene, UI, dan gameplay dibangun otomatis dari kode — tidak perlu menyusun apa pun manual.
