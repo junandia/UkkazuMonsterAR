@@ -247,3 +247,18 @@ patroli pelan di sekitar area, KAMU yang berkeliling mencari.
 - Wave 5: Bara bersembunyi lebih jauh, bunyi petunjuknya lebih jarang.
 - Co-op: monster aggro ke pemain yang menemukannya; di HP kawan tampil
   pesan ketemu yang sesuai, dan monster menjaga jarak ke kedua pemain.
+
+### Yang perlu dicek setelah perbaikan monster hantu (2026-12-24)
+Screenshot tes fisik: HUD + HP bar monster terlihat, badan monster TIDAK
+terlihat ("hantu"). Perbaikan: skinned mesh anti-cull, material Unlit
+bertekstur/berwarna yang pasti ikut build, model dipaku ke titik monster
+supaya animasi tidak menyeretnya pergi, validasi ukuran model dengan
+fallback prosedural berwarna.
+- [ ] Badan monster TERLIHAT utuh berwarna (Guntur Yeti putih bertekstur,
+  Kilat Crab oranye, Senja Bat, Bara Dragon boss wave 5) — bukan hanya
+  HP bar/penanda melayang, bukan pink, bukan transparan.
+- [ ] Monster tetap terlihat saat bergerak/berputar dan saat animasi
+  Walk/Flying jalan; badannya tidak berjalan menjauh meninggalkan HP bar.
+- [ ] Kena tembak: badan berkedip merah lalu kembali ke warna/tekstur asal.
+- [ ] Avatar lawan + penghalang LINDUNG di versus terlihat berwarna.
+- [ ] Power-up dan monster prosedural (bila model gagal) terlihat berwarna.

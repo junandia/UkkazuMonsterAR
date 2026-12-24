@@ -17,6 +17,12 @@ namespace UkkazuMonsterAR.EditorTools
             importer.importAnimation = true;
             importer.importCameras = false;
             importer.importLights = false;
+            // Material + tekstur FBX harus ikut terimpor (badan monster
+            // pernah tidak terlihat di build = "hantu", HP bar saja
+            // yang tampil). Hierarki tulang dipertahankan utuh.
+            importer.materialImportMode =
+                ModelImporterMaterialImportMode.ImportStandard;
+            importer.optimizeGameObjects = false;
             Debug.Log("Ukkazu: impor monster Legacy " + assetPath);
         }
     }

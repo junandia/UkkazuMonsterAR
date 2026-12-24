@@ -75,6 +75,28 @@ namespace UkkazuMonsterAR
 
         public void SetHpBar(Transform bar, Transform bg) { hpBar = bar; hpBarBg = bg; }
 
+        // Model FBX dipaku ke titik monster: klip Walk/Flying legacy
+        // bisa membawa kurva posisi root yang membuat badan model
+        // berjalan menjauh dari root monster (HP bar tetap, badan
+        // hilang = "hantu"). LateUpdate jalan sesudah animasi.
+        Transform pinModel, pinArmature;
+        Vector3 pinModelPos, pinArmaturePos;
+        public void PinModel(Transform model, Transform armature)
+        {
+            pinModel = model;
+            pinModelPos = model != null ? model.localPosition : Vector3.zero;
+            pinArmature = armature;
+            pinArmaturePos = armature != null
+                ? armature.localPosition : Vector3.zero;
+        }
+
+        void LateUpdate()
+        {
+            if (pinModel != null) pinModel.localPosition = pinModelPos;
+            if (pinArmature != null)
+                pinArmature.localPosition = pinArmaturePos;
+        }
+
         public void Flash()
         {
             // Merah terang lebih lama: putih tidak terlihat di Yeti putih.
@@ -764,18 +786,25 @@ namespace UkkazuMonsterAR
                 : new Vector3(worldW, worldH * mirror, 1f);
         }
 
+        // Project Built-in Render Pipeline (tanpa paket URP). Shader
+        // yang dicari harus yang benar-benar ikut build: Unlit bawaan
+        // terbukti tampil di HP (HP bar hijau terlihat di screenshot
+        // tes fisik), sedangkan "Standard"/URP Lit dari kode bisa
+        // ter-strip sehingga objek prosedural/avatar/cover hilang
+        // atau pink. Unlit juga terang di latar kamera ruangan.
         static Shader UnlitShader()
         {
-            var s = Shader.Find("Universal Render Pipeline/Unlit");
-            if (s == null) s = Shader.Find("Unlit/Texture");
+            var s = Shader.Find("Unlit/Texture");
+            if (s == null) s = Shader.Find("Unlit/Color");
             if (s == null) s = Shader.Find("Sprites/Default");
+            if (s == null) s = Shader.Find("Universal Render Pipeline/Unlit");
             return s;
         }
 
         static Material ColoredMaterial(Color c)
         {
-            var s = Shader.Find("Universal Render Pipeline/Lit");
-            if (s == null) s = Shader.Find("Standard");
+            var s = Shader.Find("Unlit/Color");
+            if (s == null) s = UnlitShader();
             var m = new Material(s);
             m.color = c;
             if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
@@ -2517,21 +2546,48 @@ namespace UkkazuMonsterAR
             : type == MonsterType.Boss ? 3.4f   // Bara: paling besar
             : 2.2f;                             // Senja: rentang sayap
 
-        bool TryBuildModelVisual(MonsterType type, GameObject root, out float topY)
+        bool TryBuildModelVisual(MonsterType type, GameObject root,
+            out float topY, out Transform modelRoot,
+            out Transform armature)
         {
             topY = 0f;
+            modelRoot = null;
+            armature = null;
             try
             {
                 string path = ModelResource(type);
                 var prefab = Resources.Load<GameObject>(path);
-                if (prefab == null) return false;
+                if (prefab == null)
+                {
+                    Debug.LogWarning("Model monster tidak ada di Resources: " +
+                        path + " — pakai prosedural berwarna.");
+                    return false;
+                }
                 var model = Instantiate(prefab, root.transform);
                 model.name = "Model_" + type;
                 foreach (var c in model.GetComponentsInChildren<Collider>())
                     Destroy(c);
 
-                var renderers = model.GetComponentsInChildren<Renderer>();
+                var renderers = model.GetComponentsInChildren<Renderer>(true);
                 if (renderers.Length == 0) { Destroy(model); return false; }
+
+                // Anti-"hantu" 1: skinned mesh jangan pernah ter-cull.
+                // Bounds bawaan FBX tidak mengikuti tulang, jadi badan
+                // bisa dianggap di luar kamera dan tidak digambar
+                // walau HP bar-nya terlihat (screenshot tes fisik).
+                foreach (var r in renderers)
+                {
+                    r.enabled = true;
+                    r.gameObject.SetActive(true);
+                    var smr = r as SkinnedMeshRenderer;
+                    if (smr != null)
+                    {
+                        smr.updateWhenOffscreen = true;
+                        smr.localBounds = new Bounds(Vector3.zero,
+                            Vector3.one * 20f);
+                    }
+                }
+
                 Bounds bounds = renderers[0].bounds;
                 foreach (var r in renderers) bounds.Encapsulate(r.bounds);
                 float maxDim = Mathf.Max(bounds.size.x,
@@ -2550,12 +2606,67 @@ namespace UkkazuMonsterAR
                     -bounds.center.z * factor);
                 topY = Mathf.Max(0.8f, bounds.size.y * factor);
 
-                // Tekstur terpisah (Yeti/Crab) bila material FBX kosong.
+                // Anti-"hantu" 2: material FBX diganti shader Unlit
+                // yang pasti ikut build. Tekstur (Yeti/Crab dari file
+                // terpisah atau bawaan material) dan warna diffuse
+                // (Senja/Bara) dipertahankan; flash merah tetap jalan
+                // lewat material.color.
                 var tex = Resources.Load<Texture2D>(path + "_Texture");
-                if (tex != null)
-                    foreach (var r in renderers)
-                        if (r.material.mainTexture == null)
-                            r.material.mainTexture = tex;
+                var shader = UnlitShader();
+                foreach (var r in renderers)
+                {
+                    var oldMats = r.sharedMaterials;
+                    var newMats = new Material[Mathf.Max(1, oldMats.Length)];
+                    for (int i = 0; i < newMats.Length; i++)
+                    {
+                        var old = i < oldMats.Length ? oldMats[i] : null;
+                        Texture mainTex = old != null ? old.mainTexture : null;
+                        if (mainTex == null) mainTex = tex;
+                        Color tint = Color.white;
+                        if (mainTex == null && old != null)
+                        {
+                            tint = old.color;
+                            // Warna nyaris hitam = material kosong;
+                            // pakai warna tipe supaya tetap terlihat.
+                            if (tint.maxColorComponent < 0.08f)
+                                tint = TypeColor(type);
+                        }
+                        newMats[i] = new Material(shader)
+                        {
+                            mainTexture = mainTex,
+                            color = tint
+                        };
+                    }
+                    r.sharedMaterials = newMats;
+                }
+
+                // Validasi hasil akhir: badan harus berukuran wajar dan
+                // dekat titik monster, kalau tidak fallback prosedural
+                // berwarna lebih baik daripada hantu.
+                Bounds after = renderers[0].bounds;
+                foreach (var r in renderers) after.Encapsulate(r.bounds);
+                float afterMax = Mathf.Max(after.size.x,
+                    Mathf.Max(after.size.y, after.size.z));
+                Vector3 centerLocal = root.transform.InverseTransformPoint(
+                    after.center);
+                if (afterMax < 0.3f || centerLocal.magnitude > 6f)
+                {
+                    Debug.LogWarning("Model monster " + type +
+                        " tidak wajar (ukuran " + afterMax +
+                        ", pusat " + centerLocal + ") — prosedural.");
+                    Destroy(model);
+                    return false;
+                }
+
+                modelRoot = model.transform;
+                // Armature = anak pertama yang punya tulang/renderer;
+                // dipaku juga supaya kurva posisi klip tidak menyeret
+                // badan menjauh dari root monster.
+                foreach (Transform child in model.transform)
+                    if (child.GetComponentInChildren<Renderer>(true) != null ||
+                        child.name.IndexOf("Armature",
+                            StringComparison.OrdinalIgnoreCase) >= 0)
+                    { armature = child; break; }
 
                 PlayMoveClip(model, path);
                 return true;
@@ -2567,6 +2678,12 @@ namespace UkkazuMonsterAR
                 return false;
             }
         }
+
+        static Color TypeColor(MonsterType type) =>
+            type == MonsterType.Boss ? new Color(0.8f, 0.25f, 0.45f)
+            : type == MonsterType.Brute ? new Color(0.9f, 0.95f, 1f)
+            : type == MonsterType.Runner ? new Color(1f, 0.55f, 0.2f)
+            : new Color(0.6f, 0.4f, 0.95f);
 
         // Putar klip gerak (Walk/Flying) lewat Animation legacy. Editor
         // postprocessor memaksa import Legacy; bila klip tidak legacy atau
@@ -2611,7 +2728,10 @@ namespace UkkazuMonsterAR
                 : type == MonsterType.Brute ? 1.55f
                 : type == MonsterType.Runner ? 0.8f : 1.0f;
             float topY;
-            if (!TryBuildModelVisual(type, root, out topY))
+            Transform modelRoot, armature;
+            bool modelOk = TryBuildModelVisual(type, root, out topY,
+                out modelRoot, out armature);
+            if (!modelOk)
                 topY = BuildProceduralVisual(type, root, s);
 
             // Hitbox sengaja sedikit lebih besar dari visual: bidikan HP
@@ -2641,6 +2761,7 @@ namespace UkkazuMonsterAR
             var monster = root.AddComponent<Monster>();
             monster.height = hitH;
             monster.SetHpBar(bar.transform, bg.transform);
+            if (modelOk) monster.PinModel(modelRoot, armature);
             return root;
         }
 
